@@ -135,6 +135,9 @@ pub struct Light {
     pub controls: LightFlags,
     /// Optional modern light color, cookie, flicker, and shadow controls.
     pub modern: Option<ModernLight>,
+    /// Signs of an authored all-zero legacy point-light rotation, which denotes absent
+    /// orientation rather than a quaternion. The node has identity rotation in this case.
+    pub absent_legacy_orientation: Option<[bool; 4]>,
     /// Optional directional extension terms and their unresolved scalars.
     pub directional_terms: Option<[(Vec3, f32); 6]>,
 }

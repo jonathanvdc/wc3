@@ -143,6 +143,86 @@ fn sparse_modern_group_lods_export_base_inclusive_count() {
 }
 
 #[test]
+fn legacy_point_light_absent_orientation_roundtrips_without_relaxing_directional_validation() {
+    use wc3::model::profiles::wmo::Node;
+    use wc3::model::Quat;
+    let mut source = fixture::<wmo::Classic>();
+    let absent = [-0., 0., -0., 0.];
+    let mut light = r::Light {
+        kind: r::LightKind::Omni,
+        rotation: absent,
+        color: [11, 22, 33, 44],
+        intensity: 2.,
+        ..Default::default()
+    };
+    let insert = |source: &mut Bundle<'_, wmo::Classic>, light: &r::Light| {
+        source
+            .root
+            .insert_chunk(
+                2,
+                RootChunk::Lights(Array::from_records(&[light.clone()]).unwrap()),
+            )
+            .unwrap();
+        source.root.synchronize_counts().unwrap();
+    };
+    insert(&mut source, &light);
+    let mut model = io::wmo::import(&source, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let (node_id, _) = model
+        .features()
+        .iter()
+        .find_map(|(_, feature)| {
+            if let Node::Light(light) = &feature.payload {
+                assert_eq!(
+                    light.absent_legacy_orientation,
+                    Some([true, false, true, false])
+                );
+                Some((feature.node, light))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let rotation = model.node(node_id).unwrap().transform.rotation;
+    assert_eq!(*model.values().get(rotation).unwrap(), Quat::IDENTITY);
+    let roundtrip = |model: &wc3::model::Model<'_, wc3::model::profiles::Wmo>| {
+        let output = io::wmo::export::<wmo::Classic>(model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        let row = output
+            .root
+            .chunks()
+            .find_map(|chunk| match chunk {
+                RootChunk::Lights(rows) => Some(rows.get(0).unwrap().unwrap()),
+                _ => None,
+            })
+            .unwrap();
+        row
+    };
+    assert_eq!(
+        roundtrip(&model).rotation.map(f32::to_bits),
+        absent.map(f32::to_bits)
+    );
+    let authored = Quat::from_rotation_x(0.8);
+    model
+        .edit(|builder| builder.values_mut().set(rotation, authored))
+        .unwrap();
+    assert_eq!(roundtrip(&model).rotation, authored.to_array());
+    for kind in [r::LightKind::Spot, r::LightKind::Directional] {
+        light.kind = kind;
+        let mut source = fixture::<wmo::Classic>();
+        insert(&mut source, &light);
+        assert!(io::wmo::import(&source, &ImportOptions::default()).is_err());
+    }
+    light.kind = r::LightKind::Omni;
+    light.rotation[0] = f32::NAN;
+    let mut source = fixture::<wmo::Classic>();
+    insert(&mut source, &light);
+    assert!(io::wmo::import(&source, &ImportOptions::default()).is_err());
+}
+
+#[test]
 fn region_lights_are_independent_editable_features() {
     let mut source = fixture::<wmo::Classic>();
     let group = source.group_mut(GroupKey { index: 0, lod: 0 }).unwrap();

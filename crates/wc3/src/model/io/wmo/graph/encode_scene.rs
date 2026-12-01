@@ -9,7 +9,7 @@ use crate::model::profiles::wmo as profile;
 use crate::model::profiles::Wmo;
 use crate::model::WorldImageResource;
 use crate::model::WorldModelResource;
-use crate::model::{FeatureId, Model};
+use crate::model::{FeatureId, Model, Quat};
 use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct Indices {
@@ -206,6 +206,15 @@ pub(super) fn write<'a, D: Dialect>(
                             unknown: [0; 3],
                         });
                     }
+                    let rotation = node.transform.defaults(model.values()).rotation;
+                    let rotation = match source.absent_legacy_orientation {
+                        Some(signs)
+                            if kind == records::LightKind::Omni && rotation == Quat::IDENTITY =>
+                        {
+                            signs.map(|negative| if negative { -0. } else { 0. })
+                        }
+                        _ => rotation.to_array(),
+                    };
                     lights.push(records::Light {
                         kind,
                         use_attenuation: u8::from(source.use_attenuation),
@@ -216,7 +225,7 @@ pub(super) fn write<'a, D: Dialect>(
                             .values()
                             .get(source.intensity)
                             .expect("validated slot"),
-                        rotation: node.transform.defaults(model.values()).rotation.to_array(),
+                        rotation,
                         attenuation_start: source.attenuation[0],
                         attenuation_end: source.attenuation[1],
                     });
