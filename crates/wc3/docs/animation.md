@@ -37,10 +37,16 @@ every selection of it. Use `add_animation_track` for explicit ownership.
 inclusive source interval whose length is its duration; `source_start` defaults to
 zero. Only keys inside that interval influence sampling. Animations keep their
 authored timestamps, so overlapping clips can select the same curves without
-copying or shifting keys. The MDLX vocabulary requires all clips to select the
-same ordered ordinary animations, with shared-clock animations selected at model
-level, matching its native timeline. Without a clip, ordinary model-level
-tracks use `AnimationSample::clip_time` directly without interval bounds.
+copying or shifting keys. For MDLX, shared-clock animations must be selected at
+model level. At native export, clips selecting a common ordinary timeline with
+one track per property keep their original intervals. Independent selections with
+overlapping source intervals receive disjoint intervals on the native millisecond
+timeline; their ordinary keys and event occurrences move with them, with explicit
+rest keys for properties absent from an independent clip. If a property requires
+different interpolation modes or evaluation clocks in different clips, MDLX
+cannot encode that behavior in a single native track and export reports the loss.
+Without a clip, ordinary model-level tracks use `AnimationSample::clip_time`
+directly without interval bounds.
 `TimeSource::Shared(ClockId)` instead wraps independent shared time by that clock's
 period. This distinction expresses independent playback, not a choice between
 local and absolute coordinates for ordinary tracks.

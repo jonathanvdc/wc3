@@ -255,13 +255,6 @@ pub enum ProfileViolation {
     LightParameters,
     /// A shared-clock animation is selected at clip level.
     SharedClockSelection,
-    /// Clips do not select the same ordered ordinary animations.
-    OrdinaryAnimationSelection {
-        /// Ordered ordinary animation identities selected by the first clip.
-        expected: Vec<AnimationId>,
-        /// Ordered ordinary animation identities selected by the rejected clip.
-        actual: Vec<AnimationId>,
-    },
     /// An event is selected at a level incompatible with its clock.
     EventSelection,
     /// An alias selects different animation identities from its target.
@@ -395,7 +388,6 @@ impl Display for ProfileError {
             ProfileViolation::AnimatedField => f.write_str("field must be constant"),
             ProfileViolation::LightParameters => f.write_str("independent shadow and falloff parameters cannot be retained"),
             ProfileViolation::SharedClockSelection => f.write_str("shared-clock animations must be selected at model level"),
-            ProfileViolation::OrdinaryAnimationSelection { expected, actual } => write!(f, "expected ordinary animation selection {expected:?}, found {actual:?}"),
             ProfileViolation::EventSelection => f.write_str("ordinary events require clip selection and shared-clock events require model-level selection"),
             ProfileViolation::AliasAnimationSelection { expected, actual } => write!(f, "alias must select {expected:?}, found {actual:?}"),
             ProfileViolation::NonloopingClip => f.write_str("nonlooping playback has no native mapping"),

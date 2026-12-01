@@ -1,5 +1,5 @@
 //! Visibility, event occurrences, and model-wide native authoring controls.
-use super::encode_animation::{frame_at, Encoder};
+use super::encode_animation::Encoder;
 use crate::model::conversion::Error;
 use crate::model::error::Location;
 use crate::model::formats::mdlx::{self as native, Dialect};
@@ -25,30 +25,44 @@ pub(super) fn events(
     encoder: &mut Encoder<'_, '_, '_>,
 ) -> Result<native::EventObject<'static>, Error> {
     let model = encoder.model;
-    let mut selections = model.global_animations().to_vec();
-    if let Some((_, clip)) = model.clips().iter().next() {
-        selections.extend_from_slice(&clip.animations);
-    } else {
-        selections.extend(model.animations().iter().map(|(id, _)| id));
-    }
-    let mut seen = HashSet::new();
     let mut frames = Vec::new();
-    for animation in selections.into_iter().filter(|id| seen.insert(*id)) {
-        for event in model
-            .animation(animation)
-            .expect("validated animation")
-            .events
-            .values()
-        {
-            if event.source == source_id {
-                frames.push(frame_at(
-                    event.time.as_seconds(),
-                    0.,
-                    encoder.context,
-                    &Location::new().field("event").field("time"),
-                )?);
+    let path = Location::new().field("event").field("time");
+    let mut shared_frames = None;
+    for span in &encoder.timeline.spans {
+        let mut seen = HashSet::new();
+        let mut selected = Vec::new();
+        for &animation in &span.selections {
+            if !seen.insert(animation) {
+                continue;
+            }
+            for event in model
+                .animation(animation)
+                .expect("validated animation")
+                .events
+                .values()
+            {
+                if event.source == source_id
+                    && (source.clock != TimeSource::Animation || span.contains(event.time))
+                {
+                    selected.push(span.frame(event.time, source.clock, encoder.context, &path)?);
+                }
             }
         }
+        if source.clock == TimeSource::Animation {
+            frames.extend(selected);
+        } else {
+            selected.sort_unstable();
+            if let Some(previous) = &shared_frames {
+                if previous != &selected {
+                    encoder.context.unsupported(path.clone(), "Warcraft III cannot select different shared-clock event occurrences per clip")?;
+                }
+            } else {
+                shared_frames = Some(selected);
+            }
+        }
+    }
+    if let Some(shared) = shared_frames {
+        frames = shared;
     }
     frames.sort_unstable();
     let mut node = node;
