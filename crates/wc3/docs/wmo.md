@@ -196,6 +196,11 @@ index and retains all other bits. A semantic portal owns at most one such
 adjustment; duplicate associations are ambiguous. Native plane-adjustment
 behavior remains unresolved.
 
+MOBS shadow-pass counts are unsigned 16-bit index counts, so a whole-triangle
+shadow window may include up to 65,535 index elements. The native material
+selector, inactive material slot, flags and opaque prefix/middle words are
+retained while the authored logical draw material remains authoritative.
+
 Encoding updates root group, portal, and doodad-set counts from their owning
 tables when present. `synchronize_counts()` applies those updates to the editable
 header. Historical exporter counts for textures, lights, doodad names, and doodad definitions remain

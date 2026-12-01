@@ -112,8 +112,7 @@ impl<D: Dialect> Validate for Group<'_, D> {
                         let batch = batch?;
                         let first = usize::try_from(batch.start)
                             .map_err(|_| ReadError::invalid(0, "negative shadow batch start"))?;
-                        let count = usize::try_from(batch.count)
-                            .map_err(|_| ReadError::invalid(0, "negative shadow batch count"))?;
+                        let count = usize::from(batch.count);
                         span(first, count, indices, "shadow batch range")?;
                     }
                 }

@@ -508,6 +508,97 @@ fn unknown_payloads_are_rejected_or_dropped_before_rebuilding_files() {
 }
 
 #[test]
+fn full_unsigned_shadow_batch_round_trips_with_native_flags_and_inactive_material() {
+    let mut source = fixture::<wmo::WarWithin>();
+    let key = GroupKey { index: 0, lod: 0 };
+    let group = source.group_mut(key).unwrap();
+    let index_count = u16::MAX;
+    let indices = [0u16, 1, 2].repeat(usize::from(index_count) / 3);
+    let triangles = vec![r::Triangle::default(); indices.len() / 3];
+    for chunk in group.chunks_mut() {
+        match chunk {
+            GroupChunk::Indices(rows) => *rows = Array::from_records(&indices).unwrap(),
+            GroupChunk::Triangles(rows) => *rows = Array::from_records(&triangles).unwrap(),
+            _ => {}
+        }
+    }
+    let native = r::ShadowBatch {
+        reserved_prefix: [0x12; 10],
+        large_material: 0,
+        start: 0,
+        count: index_count,
+        reserved_middle: [0x34; 4],
+        flags: r::BatchFlags(0x86),
+        material: 0xfe,
+    };
+    group.chunks_mut().push(GroupChunk::ShadowBatches(
+        Array::from_records(&[native]).unwrap(),
+    ));
+    source.validate_complete().unwrap();
+    let imported = io::wmo::import(&source, &ImportOptions::default()).unwrap();
+    let asset = imported.value;
+    let output = io::wmo::export::<wmo::WarWithin>(&asset, &ExportOptions::default())
+        .unwrap()
+        .value;
+    output.validate_complete().unwrap();
+    let group = output.group(key).unwrap();
+    let rows = group
+        .chunks()
+        .iter()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.get(0).unwrap().unwrap(), native);
+    let encoded = group.encode().unwrap();
+    let decoded = Group::<wmo::WarWithin>::decode(&encoded).unwrap();
+    assert_eq!(
+        decoded.chunks().iter().find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => rows.get(0).map(|row| row.unwrap()),
+            _ => None,
+        }),
+        Some(native)
+    );
+
+    let group = source.group_mut(key).unwrap();
+    let row = group
+        .chunks_mut()
+        .iter_mut()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    *row = Array::from_records(&[r::ShadowBatch { start: 3, ..native }]).unwrap();
+    assert!(source
+        .validate_complete()
+        .unwrap_err()
+        .to_string()
+        .contains("shadow batch range"));
+    let group = source.group_mut(key).unwrap();
+    let row = group
+        .chunks_mut()
+        .iter_mut()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    *row = Array::from_records(&[r::ShadowBatch {
+        count: index_count - 1,
+        ..native
+    }])
+    .unwrap();
+    source.validate_complete().unwrap();
+    let error = io::wmo::import(&source, &ImportOptions::default()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("shadow pass must cover whole triangles"));
+}
+
+#[test]
 fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
     let mut source = fixture::<wmo::Classic>();
     let native_extra = r::PortalExtra {

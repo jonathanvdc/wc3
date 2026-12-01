@@ -242,8 +242,8 @@ pub struct ShadowBatch {
     pub large_material: u16,
     /// Native start value, divided by three by clients to obtain a face index.
     pub start: i32,
-    /// Native count value, divided by three to obtain a face count.
-    pub count: i16,
+    /// Native unsigned count value, divided by three to obtain a face count.
+    pub count: u16,
     /// Undeciphered middle bytes.
     pub reserved_middle: [u8; 4],
     /// Native shadow batch flags.
