@@ -492,6 +492,21 @@ where
         &mut context,
     )?;
     D::texture_ids(&mut bundle.model, texture_ids)?;
+    if let Some(lod) = model.metadata().lod {
+        D::lod_configuration(
+            &mut bundle.model,
+            native::chunks::LodConfiguration {
+                flags: native::records::LodFlags::from_bits_retain(lod.flags.bits()),
+                lod_count: lod.lod_count,
+                lod_distance: lod.lod_distance,
+                particle_bone_lod: lod.particle_bone_lod,
+                lod_scale_raw: lod.lod_scale_raw,
+                lod_batch_count: lod.lod_batch_count,
+                reserved: lod.reserved,
+            },
+            &mut context,
+        )?;
+    }
     for (_, system) in model.systems() {
         if let profile::System::BoneOverrides(values) = system {
             overrides::export(model, values, &nodes, &mut bundle, &mut context)?;

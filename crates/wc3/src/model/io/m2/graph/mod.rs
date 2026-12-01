@@ -125,6 +125,27 @@ where
         flags: profile::values::ModelFlags::from_bits_retain(core.flags.bits()),
         ..Default::default()
     };
+    let mut lods = source.model.extensions().filter_map(|chunk| match chunk {
+        Chunk::Lod(value) => Some(value),
+        _ => None,
+    });
+    if let Some(lod) = lods.next() {
+        if lods.next().is_some() {
+            return Err(Error::requirement(
+                Location::new().field("m2").field("lod"),
+                "multiple LDV1 configurations are ambiguous",
+            ));
+        }
+        family.lod = Some(profile::LodConfiguration {
+            flags: profile::values::LodFlags::from_bits_retain(lod.flags.bits()),
+            lod_count: lod.lod_count,
+            lod_distance: lod.lod_distance,
+            particle_bone_lod: lod.particle_bone_lod,
+            lod_scale_raw: lod.lod_scale_raw,
+            lod_batch_count: lod.lod_batch_count,
+            reserved: lod.reserved,
+        });
+    }
     let texture_ids = source.model.extensions().find_map(|chunk| {
         if let Chunk::TextureIds(ids) = chunk {
             Some(ids)
@@ -531,6 +552,7 @@ where
                 }
             }
             Chunk::Core(_)
+            | Chunk::Lod(_)
             | Chunk::PhysicsId(_)
             | Chunk::SkinIds(_)
             | Chunk::AnimationIds(_)

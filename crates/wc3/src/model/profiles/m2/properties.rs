@@ -73,6 +73,28 @@ pub struct ShadowProperties {
 impl ValidateLinks for ShadowProperties {
     fn visit_links(&self, _visitor: &mut dyn FnMut(Link)) {}
 }
+/// Authored mesh and particle LOD controls, independent of the binary container.
+/// Geometry levels remain the LOD identities on mesh instances. These controls
+/// retain the authored selection parameters without assigning an unverified
+/// distance unit or particle suppression policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, IntoOwned)]
+pub struct LodConfiguration {
+    /// Behavior flags, including unknown bits.
+    pub flags: values::LodFlags,
+    /// Authored level count, before any client clamp.
+    pub lod_count: u16,
+    /// Native distance parameter; its physical unit is unresolved.
+    pub lod_distance: f32,
+    /// Authored particle-bone LOD bit shifts.
+    pub particle_bone_lod: [u8; 4],
+    /// Unsigned fixed-point scale, in units of 1/2048, enabled by flag 0x08.
+    pub lod_scale_raw: u16,
+    /// Native batch count; relationship to skin batches is unresolved.
+    pub lod_batch_count: u8,
+    /// Uninterpreted trailing byte.
+    pub reserved: u8,
+}
+
 /// Model-wide behavior and external game-category bindings.
 #[derive(Clone, Debug, Default, IntoOwned)]
 pub struct ModelMetadata<'a> {
@@ -83,6 +105,8 @@ pub struct ModelMetadata<'a> {
 
     /// Model behavior flags.
     pub flags: ModelFlags,
+    /// Optional authored mesh and particle LOD controls.
+    pub lod: Option<LodConfiguration>,
     /// Playback bindings indexed by external animation-data category.
     pub animation_lookup: Vec<Option<ClipId>>,
     /// Skeleton bindings indexed by external key-bone category.

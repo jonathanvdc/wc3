@@ -111,3 +111,6 @@ node-pose scheduling contract in
 `LodState::selected_level()` exposes the current selection. The shared
 [viewer/capture tool](../tools.md) accepts fixed and automatic policy controls.
 Thresholds are configurable renderer policy rather than native game quality presets.
+The M2 adapter retains authored LDV1 selection and particle controls in model
+metadata; the renderer selects the actual authored skin levels using its own
+policy, not the native LDV1 distance/scale formula or particle-bone suppression.
