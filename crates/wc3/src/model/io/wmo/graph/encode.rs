@@ -155,12 +155,19 @@ fn write_model<'a, D: Dialect>(
         })
         .max()
         .unwrap_or(0);
+    // Native MOHD counts rows including base; mesh placement levels are zero-based.
+    // Preserve the existing zero declaration for worlds without additional LODs.
+    let declared_lod_count = if max_lod == 0 {
+        0
+    } else {
+        u64::from(max_lod) + 1
+    };
     flags.set_has_group_lods(max_lod != 0);
     root.header_mut().tail.set_flags(flags);
     if !root
         .header_mut()
         .tail
-        .set_lod_count(u16::try_from(max_lod).map_err(|_| {
+        .set_lod_count(u16::try_from(declared_lod_count).map_err(|_| {
             Error::requirement(
                 Location::new().field("world").field("lod"),
                 "LOD exceeds header capacity",

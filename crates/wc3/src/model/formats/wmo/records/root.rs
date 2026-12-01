@@ -36,11 +36,11 @@ pub trait RootLayout {
 pub trait HeaderTailField {
     /// Replaces authored root behavior flags.
     fn set_flags(&mut self, flags: RootFlags);
-    /// Sets the declared additional LOD count when this layout carries it.
+    /// Sets the native LOD declaration (including base when additional levels exist).
     fn set_lod_count(&mut self, count: u16) -> bool;
     /// Root behavior flags without changing their native encoding.
     fn flags(&self) -> RootFlags;
-    /// Number of extra group LOD levels authored in this layout.
+    /// Native group LOD count, including base when additional levels exist.
     fn lod_count(&self) -> u16;
 }
 /// MOHD final flags and reserved word before group LOD metadata.

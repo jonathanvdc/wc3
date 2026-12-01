@@ -145,6 +145,9 @@ callers editing other name tables.
 
 Legacy group paths are derived as `root_000.wmo`, `root_001.wmo`, and so on.
 GFID supplies group file-data IDs in group-order rows for successive LOD levels.
+When exporting additional levels, the modern MOHD LOD count includes the base
+row; placement LOD indices are zero-based. Missing intermediate GFID entries
+remain zero rather than shifting subsequent levels.
 An inconsistent declared GFID stride is rejected before requesting files.
 Changing a group's identity requires updating both the root reference and its
 registered bundle identity.

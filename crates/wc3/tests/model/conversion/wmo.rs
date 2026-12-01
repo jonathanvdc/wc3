@@ -97,6 +97,52 @@ fn modern() {
     roundtrip::<wmo::WarWithin>();
 }
 #[test]
+fn sparse_modern_group_lods_export_base_inclusive_count() {
+    use wmo::records::HeaderTailField;
+    let mut source = fixture::<wmo::WarWithin>();
+    let base = source.group(GroupKey { index: 0, lod: 0 }).unwrap().clone();
+    source
+        .root
+        .insert_chunk(
+            2,
+            RootChunk::GroupFileIds(Array::from_records(&[100u32, 0, 0, 400]).unwrap()),
+        )
+        .unwrap();
+    source.root.header_mut().tail.set_lod_count(4);
+    let mut flags = source.root.header().flags();
+    flags.set_has_group_lods(true);
+    source.root.header_mut().tail.set_flags(flags);
+    source.insert_group(
+        GroupKey { index: 0, lod: 0 },
+        FileKey::FileId(100),
+        base.clone(),
+    );
+    source.insert_group(GroupKey { index: 0, lod: 3 }, FileKey::FileId(400), base);
+    source.validate_complete().unwrap();
+    let model = io::wmo::import(&source, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let output = io::wmo::export::<wmo::WarWithin>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    output.validate_complete().unwrap();
+    assert_eq!(output.root.header().lod_count(), 4);
+    assert!(output.root.header().flags().has_group_lods());
+    let ids = output
+        .root
+        .chunks()
+        .find_map(|chunk| match chunk {
+            RootChunk::GroupFileIds(ids) => {
+                Some(ids.iter().collect::<Result<Vec<_>, _>>().unwrap())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(ids, [100, 0, 0, 400]);
+    assert!(output.group(GroupKey { index: 0, lod: 3 }).is_some());
+}
+
+#[test]
 fn region_lights_are_independent_editable_features() {
     let mut source = fixture::<wmo::Classic>();
     let group = source.group_mut(GroupKey { index: 0, lod: 0 }).unwrap();
