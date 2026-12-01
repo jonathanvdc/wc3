@@ -160,7 +160,7 @@ fn legacy_point_light_absent_orientation_roundtrips_without_relaxing_directional
             .root
             .insert_chunk(
                 2,
-                RootChunk::Lights(Array::from_records(&[light.clone()]).unwrap()),
+                RootChunk::Lights(Array::from_records(std::slice::from_ref(light)).unwrap()),
             )
             .unwrap();
         source.root.synchronize_counts().unwrap();
@@ -710,7 +710,7 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
             }])
             .unwrap(),
         ),
-        RootChunk::PortalExtras(Array::from_records(&[native_extra.clone()]).unwrap()),
+        RootChunk::PortalExtras(Array::from_records(std::slice::from_ref(&native_extra)).unwrap()),
         RootChunk::PortalRefs(
             Array::from_records(&[r::PortalRef {
                 portal_index: 0,
