@@ -177,7 +177,9 @@ pub struct PortalRef {
 )]
 pub struct PortalExtra {
     /// Index of the portal receiving this culling-plane adjustment.
-    pub portal_index: u32,
+    pub portal_index: u16,
+    /// Uninterpreted halfword adjacent to the index; preserve nonzero values.
+    pub reserved: u16,
     /// Plane adjustment data whose individual word encodings remain unresolved.
     pub unknown: [u32; 3],
 }

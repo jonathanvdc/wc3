@@ -9,7 +9,7 @@ use std::sync::Arc;
 use wc3::model::profiles::wmo::{AmbientId, DoodadSetId, FogId, GroupId, PortalId};
 use wc3::model::properties::InstanceProperties;
 use wc3::model::scene::world::{
-    Ambient, Fog, GroupOptions, Liquid, LiquidVertex, PortalConnection, Volume,
+    Ambient, Fog, GroupOptions, Liquid, LiquidVertex, PortalAdjustment, PortalConnection, Volume,
 };
 use wc3::model::systems::{ModelMetadata, System};
 use wc3::model::{FeatureId, InstanceId, MaterialId, Model, NodeId, SystemId, Texture};
@@ -141,7 +141,7 @@ pub struct WorldPortal {
     /// Authored plane equation.
     pub plane: Vec4,
     /// Unresolved supplemental adjustment retained without applying a guess.
-    pub adjustment: Option<[u32; 3]>,
+    pub adjustment: Option<PortalAdjustment>,
 }
 
 /// Named external-placement selection set.

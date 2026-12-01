@@ -190,6 +190,12 @@ ranges, and BSP links and cycles. Bundle validation checks references to shared
 materials, lights, doodads, fog, volumes, and portal windows. Repeated known
 singleton tables are rejected by validation rather than silently choosing one.
 
+The MOPE portal-adjustment record carries a 16-bit portal index, a separate
+opaque high halfword, and three opaque adjustment words. Import validates the
+index and retains all other bits. A semantic portal owns at most one such
+adjustment; duplicate associations are ambiguous. Native plane-adjustment
+behavior remains unresolved.
+
 Encoding updates root group, portal, and doodad-set counts from their owning
 tables when present. `synchronize_counts()` applies those updates to the editable
 header. Historical exporter counts for textures, lights, doodad names, and doodad definitions remain

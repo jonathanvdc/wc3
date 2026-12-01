@@ -43,6 +43,14 @@ pub struct GroupOptions {
     /// Supplemental group controls with unresolved meanings.
     pub supplemental: GroupFlags2,
 }
+/// Supplemental portal-plane data retained independently of its unresolved interpretation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IntoOwned)]
+pub struct PortalAdjustment {
+    /// Uninterpreted halfword alongside the native portal index.
+    pub reserved: u16,
+    /// Opaque plane-adjustment words.
+    pub words: [u32; 3],
+}
 /// Portal boundary and authored culling plane.
 #[derive(Clone, Debug, Default, PartialEq, IntoOwned)]
 pub struct Portal<'a> {
@@ -51,7 +59,7 @@ pub struct Portal<'a> {
     /// Plane equation (normal XYZ, distance).
     pub plane: Vec4,
     /// Supplemental culling-plane adjustment, whose individual controls are unresolved.
-    pub adjustment: Option<[u32; 3]>,
+    pub adjustment: Option<PortalAdjustment>,
 }
 /// Group connectivity through a portal.
 #[derive(Clone, Debug, PartialEq)]

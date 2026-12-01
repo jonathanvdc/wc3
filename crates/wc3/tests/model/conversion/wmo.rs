@@ -8,7 +8,7 @@ use wc3::model::{
     formats::wmo::{self, Bundle, Dialect, FileKey, Group, GroupKey, Root},
     WorldImageResource,
 };
-use wmo::{codec::Array, group::GroupChunk, records as r, root::RootChunk};
+use wmo::{codec::Array, group::GroupChunk, records as r, root::RootChunk, Validate as _};
 fn fixture<D: Dialect>() -> Bundle<'static, D> {
     let mut root = Root::<D>::new();
     root.header_mut().wmo_id = 55;
@@ -510,6 +510,22 @@ fn unknown_payloads_are_rejected_or_dropped_before_rebuilding_files() {
 #[test]
 fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
     let mut source = fixture::<wmo::Classic>();
+    let native_extra = r::PortalExtra {
+        portal_index: 0,
+        reserved: 0xabcd,
+        unknown: [0x01234567, 0xffffffff, 3],
+    };
+    // The payload has a 16-bit index and independent high halfword in the
+    // first native word, followed by three opaque words.
+    let payload = [
+        0, 0, 0xcd, 0xab, 0x67, 0x45, 0x23, 0x01, 0xff, 0xff, 0xff, 0xff, 3, 0, 0, 0,
+    ];
+    let RootChunk::PortalExtras(decoded) =
+        RootChunk::<wmo::Classic>::decode(*b"MOPE", &payload, 0).unwrap()
+    else {
+        panic!("expected portal extras")
+    };
+    assert_eq!(decoded.get(0).unwrap().unwrap(), native_extra);
     source.root.header_mut().portal_count = 1;
     for chunk in [
         RootChunk::PortalVertices(
@@ -523,6 +539,7 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
             }])
             .unwrap(),
         ),
+        RootChunk::PortalExtras(Array::from_records(&[native_extra.clone()]).unwrap()),
         RootChunk::PortalRefs(
             Array::from_records(&[r::PortalRef {
                 portal_index: 0,
@@ -549,6 +566,9 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
         .value;
     let world = asset.systems().iter().next().unwrap().1;
     assert_eq!(world.portals.len(), 1);
+    let adjustment = world.portals[0].adjustment.unwrap();
+    assert_eq!(adjustment.reserved, native_extra.reserved);
+    assert_eq!(adjustment.words, native_extra.unknown);
     let region = &asset.instances().iter().next().unwrap().1.properties;
     assert_eq!(region.portals[0].portal.index, 0);
     assert_eq!(region.portals[0].neighbor.index, 0);
@@ -557,6 +577,46 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
         .value;
     output.validate_complete().unwrap();
     assert_eq!(output.root.header().portal_count, 1);
+    let encoded = output.root.encode().unwrap();
+    let decoded = Root::<wmo::Classic>::decode(&encoded).unwrap();
+    assert_eq!(
+        decoded.chunks().find_map(|chunk| match chunk {
+            RootChunk::PortalExtras(rows) => Some(rows.as_bytes()),
+            _ => None,
+        }),
+        Some(payload.as_slice())
+    );
+    let mut bad = source.root.clone();
+    bad.remove_chunks(*b"MOPE");
+    bad.insert_chunk(
+        bad.chunks().count(),
+        RootChunk::PortalExtras(
+            Array::from_records(&[r::PortalExtra {
+                portal_index: 1,
+                ..native_extra.clone()
+            }])
+            .unwrap(),
+        ),
+    )
+    .unwrap();
+    assert!(bad
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("portal extra index"));
+    let mut duplicate = source.clone();
+    duplicate.root.remove_chunks(*b"MOPE");
+    duplicate
+        .root
+        .insert_chunk(
+            duplicate.root.chunks().count(),
+            RootChunk::PortalExtras(
+                Array::from_records(&[native_extra.clone(), native_extra]).unwrap(),
+            ),
+        )
+        .unwrap();
+    let error = io::wmo::import(&duplicate, &ImportOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("multiple adjustments"));
     assert_eq!(
         output
             .group(GroupKey { index: 0, lod: 0 })
