@@ -73,8 +73,11 @@ the selected format, and an existing output file is overwritten. Repath changes
 model references; it does not move the referenced files. The tool uses the
 transactional `rewrite_resources()` API: callback failures, overlong paths,
 embedded NULs, and edits to the wrong value kind leave the model unchanged. It
-reports only actual changes after all edits validate. Paths with unchanged UTF-8 text
-retain their original padding, and path edits leave replaceable IDs untouched.
+reports only actual changes after all edits validate. Prefixes match literal path
+bytes; unmatched non-UTF-8 paths are preserved, and changing a matched path with
+a non-UTF-8 suffix fails rather than substituting replacement characters. Identical
+prefixes are a no-op. Paths with unchanged UTF-8 text retain their original padding,
+and path edits leave replaceable IDs untouched.
 Library callers can separately change or clear IDs and receive lossless before
 and after field values. Rewrite errors retain the original callback error as their
 source and attach the exact field location.
