@@ -15,6 +15,62 @@ fn source() -> mdlx::Document<'static, mdlx::V800> {
     mdlx::Document::decode_mdl(include_str!("../../fixtures/mdl/quad_model.mdl")).unwrap()
 }
 #[test]
+fn shared_geoset_lod_sentinel_is_not_a_numbered_level() {
+    let reforged = include_str!("../../fixtures/mdl/quad_model.mdl")
+        .replace("FormatVersion 800", "FormatVersion 900");
+    let mut native = mdlx::Document::<mdlx::V900>::decode_mdl(&reforged).unwrap();
+    for (raw, expected) in [(0, Some(0)), (2, Some(2)), (u32::MAX, None)] {
+        native
+            .geosets_mut()
+            .next()
+            .unwrap()
+            .set_level_of_detail(raw);
+        let model = io::mdlx::import(&native, &ImportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(model.instances().values().next().unwrap().lod, expected);
+        let output = io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(output.geosets().next().unwrap().level_of_detail(), raw);
+    }
+
+    let classic = source();
+    let mut model = io::mdlx::import(&classic, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let (id, instance) = model.instances().iter().next().unwrap();
+    assert_eq!(instance.lod, None);
+    let output = io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    assert_eq!(output.geosets().next().unwrap().level_of_detail(), u32::MAX);
+    let mut instance = instance.clone();
+    instance.lod = Some(u32::MAX);
+    model
+        .edit(|draft| draft.set_instance(id, instance))
+        .unwrap();
+    assert!(io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default()).is_err());
+    let output = io::mdlx::export::<mdlx::V900>(
+        &model,
+        &ExportOptions {
+            loss_policy: conversion::LossPolicy::Drop,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(output
+        .report
+        .issues
+        .iter()
+        .any(|issue| issue.path == "mesh.lod" && issue.kind == conversion::IssueKind::Dropped));
+    assert_eq!(
+        output.value.geosets().next().unwrap().level_of_detail(),
+        u32::MAX
+    );
+}
+
+#[test]
 fn native_model_sequence_and_geoset_metadata_rebuilds_without_source_bytes() {
     let mut source = source();
     let mut info = source.model_info().unwrap();

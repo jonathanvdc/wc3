@@ -16,7 +16,8 @@ in any prepared level causes preparation to fail, even if that level would initi
 be hidden.
 
 Semantic draws without a level are common geometry and remain visible across
-selected levels. Native adapters preserve the corresponding sentinel convention.
+selected levels. MDLX maps the all-bits-set native level (`0xffffffff`) to shared
+geometry, not a numbered level; Classic models without an LOD field are also shared.
 Models containing only common geometry expose level zero for selection. Exact native
 behavior for mixed common/numbered geometry remains unverified.
 
