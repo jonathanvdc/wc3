@@ -489,17 +489,47 @@ fn overlapping_sequences_share_one_authored_absolute_curve() {
         track.linear_keys().unwrap().get(0).unwrap().value,
         [4., 5., 6.]
     );
+    assert_eq!(
+        output.sequences().map(|s| s.interval).collect::<Vec<_>>(),
+        [[0, 1000], [500, 1500]]
+    );
     let second = imported.value.clips().iter().nth(1).unwrap().0;
-    assert!(
-        imported
-            .value
-            .edit(|builder| {
-                let mut clip = builder.model().clip(second).unwrap().clone();
-                clip.animations.clear();
-                builder.set_clip(second, clip)
-            })
-            .is_err(),
-        "native MDLX cannot gate the shared timeline to only one sequence"
+    imported
+        .value
+        .edit(|builder| {
+            let mut clip = builder.model().clip(second).unwrap().clone();
+            clip.animations.clear();
+            builder.set_clip(second, clip)
+        })
+        .unwrap();
+    // Diverging selections relocate only the overlapping second clip, leaving
+    // its curve absent (the logical authored rest is encoded as a constant key).
+    let output = io::mdlx::export::<mdlx::V800>(&imported.value, &ExportOptions::default())
+        .unwrap()
+        .value;
+    assert_eq!(
+        output.sequences().map(|s| s.interval).collect::<Vec<_>>(),
+        [[0, 1000], [1501, 2501]]
+    );
+    let nodes = output.nodes();
+    let keys = nodes[0]
+        .translation
+        .as_ref()
+        .unwrap()
+        .linear_keys()
+        .unwrap();
+    assert_eq!(
+        keys.iter().collect::<Vec<_>>(),
+        [
+            ValueKeyframe {
+                frame: 750,
+                value: [4., 5., 6.]
+            },
+            ValueKeyframe {
+                frame: 1501,
+                value: [0.; 3]
+            }
+        ]
     );
 }
 
@@ -797,4 +827,67 @@ fn independent_event_sources_can_share_an_anchor_without_becoming_helpers() {
     assert_eq!(events[1].node.name.text(), "Right foot");
     assert_eq!(*events[0].frames(), [500]);
     assert_eq!(*events[1].frames(), [500]);
+}
+
+#[test]
+fn later_program_without_keys_in_the_selected_clip_does_not_suppress_earlier_program() {
+    use wc3::model::{Animation, Curve, Time, Track as LogicalTrack};
+    let mut source = mdlx::Document::<mdlx::V800>::new();
+    source.set_sequences([mdlx::animation::Sequence::new("Local", [0, 1000]).unwrap()]);
+    let mut helper = mdlx::scene::Node::new("Animated", 0).unwrap();
+    helper.translation = Some(
+        Track::linear(
+            [ValueKeyframe {
+                frame: 500,
+                value: [1., 2., 3.],
+            }],
+            None,
+        )
+        .unwrap(),
+    );
+    source.set_helpers([helper]);
+    let mut model = io::mdlx::import(&source, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let clip = model.clips().iter().next().unwrap().0;
+    let property = model.nodes().iter().next().unwrap().1.transform.translation;
+    model
+        .edit(|builder| {
+            let later = builder.add_animation(Animation {
+                tracks: vec![DynamicTrack::Vector3(LogicalTrack {
+                    target: property,
+                    clock: TimeSource::Animation,
+                    curve: Curve::linear([Time::seconds(2.).unwrap()], [Vec3::splat(7.)]).unwrap(),
+                })],
+                ..Default::default()
+            });
+            let selection = builder
+                .model()
+                .clip(clip)
+                .unwrap()
+                .clone()
+                .with_animation(later);
+            builder.set_clip(clip, selection)
+        })
+        .unwrap();
+    let output = io::mdlx::export::<mdlx::V800>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    assert_eq!(
+        output
+            .helpers()
+            .next()
+            .unwrap()
+            .translation
+            .as_ref()
+            .unwrap()
+            .linear_keys()
+            .unwrap()
+            .get(0)
+            .unwrap(),
+        ValueKeyframe {
+            frame: 500,
+            value: [1., 2., 3.]
+        }
+    );
 }

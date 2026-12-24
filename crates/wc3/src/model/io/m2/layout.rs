@@ -1,6 +1,7 @@
 //! Static target dialect capabilities and version-selected field families.
 use super::*;
 use crate::model::error::Location;
+use native::chunks::LodConfiguration;
 use zerovec::ZeroVec;
 
 /// Native skin placement selected by the target core layout.
@@ -69,6 +70,12 @@ pub trait ExportDialect: Dialect {
         recursive: Vec<u32>,
         context: &mut Context,
     ) -> Result<(), Error>;
+    /// Installs the authored mesh and particle configuration where extension framing permits it.
+    fn lod_configuration(
+        model: &mut native::Document<'static, Self>,
+        value: LodConfiguration,
+        context: &mut Context,
+    ) -> Result<(), Error>;
     /// Installs material-prefixed particle texture-program selectors where chunk framing permits them.
     fn texture_combiner_hints(
         model: &mut native::Document<'static, Self>,
@@ -78,6 +85,18 @@ pub trait ExportDialect: Dialect {
 }
 
 impl<V: ModelLayout> ExportDialect for native::Flat<V> {
+    fn lod_configuration(
+        _: &mut native::Document<'static, Self>,
+        _: LodConfiguration,
+        context: &mut Context,
+    ) -> Result<(), Error> {
+        context.unsupported(
+            Location::new().field("m2").field("lod"),
+            "flat MD20 cannot carry LDV1 mesh and particle controls",
+        )?;
+        Ok(())
+    }
+
     fn particle_model_ids(
         _: &mut native::Document<'static, Self>,
         geometry: Vec<u32>,
@@ -160,6 +179,16 @@ impl<V: ModelLayout> ExportDialect for native::Flat<V> {
 }
 
 impl<V: ModelLayout> ExportDialect for Chunked<V> {
+    fn lod_configuration(
+        model: &mut native::Document<'static, Self>,
+        value: LodConfiguration,
+        _: &mut Context,
+    ) -> Result<(), Error> {
+        model
+            .insert_extension(0, Chunk::Lod(value))
+            .map_err(failure)
+    }
+
     fn particle_model_ids(
         model: &mut native::Document<'static, Self>,
         geometry: Vec<u32>,

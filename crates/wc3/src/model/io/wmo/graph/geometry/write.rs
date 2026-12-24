@@ -329,14 +329,20 @@ pub(in crate::model::io::wmo::graph) fn write<'a, D: Dialect>(
         if let Some(crate::model::profiles::wmo::Pass::Shadow {
             controls,
             supplemental,
+            encoding,
         }) = draw.properties.as_ref().map(|value| &value.pass)
         {
             let mut remaining = draw.count;
             let mut first = draw.first;
             while remaining != 0 {
-                let count = remaining.min(i16::MAX as u32 / 3);
-                let mut flags = BatchFlags(0);
-                flags.set_large_material(material > u16::from(u8::MAX));
+                let count = remaining.min(u32::from(u16::MAX) / 3);
+                let mut flags = BatchFlags(encoding.flags);
+                flags.set_large_material(flags.large_material() || material > u16::from(u8::MAX));
+                let (large_material, material) = if flags.large_material() {
+                    (material, encoding.material)
+                } else {
+                    (encoding.large_material, material as u8)
+                };
                 shadow_batches.push(crate::model::formats::wmo::records::ShadowBatch {
                     reserved_prefix: std::array::from_fn(|index| {
                         controls[index / 2].to_le_bytes()[index % 2]
@@ -350,9 +356,9 @@ pub(in crate::model::io::wmo::graph) fn write<'a, D: Dialect>(
                             "shadow start exceeds native capacity",
                         )
                     })?,
-                    count: (count * 3) as i16,
-                    large_material: material,
-                    material: material as u8,
+                    count: (count * 3) as u16,
+                    large_material,
+                    material,
                     flags,
                 });
                 first += count;

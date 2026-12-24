@@ -101,6 +101,12 @@ instances can reuse the same geometry selection with different materials. Draw,
 subset, and connectivity identities survive widening and checked narrowing.
 Cloning a draw preserves its identity; use `Draw::new` for an independent binding.
 
+`MeshInstance::lod` is `None` for geometry shared across all levels, or `Some`
+for a numbered authored level. MDLX import maps a missing Classic LOD field or
+the Reforged all-bits-set value to shared geometry. Reforged export writes shared
+geometry using that sentinel; an explicit numbered level `u32::MAX` cannot be
+represented without losing the distinction.
+
 `Mesh::add_primary_subset` creates a primitive range in primary topology.
 `Mesh::add_connectivity` adds a profile-supported alternative and returns its
 mesh-scoped identity. `Mesh::add_subset` accepts an explicit selection and its

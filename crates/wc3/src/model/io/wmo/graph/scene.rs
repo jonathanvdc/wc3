@@ -40,9 +40,17 @@ pub(super) fn read<'a, 'data: 'a>(
         builder
             .values_mut()
             .set(node.transform.translation, Vec3::from_array(row.position))?;
-        builder
-            .values_mut()
-            .set(node.transform.rotation, Quat::from_array(row.rotation))?;
+        let absent_legacy_orientation = (row.kind == LightKind::Omni
+            && row.rotation.iter().all(|&value| value == 0.))
+        .then(|| row.rotation.map(f32::is_sign_negative));
+        builder.values_mut().set(
+            node.transform.rotation,
+            if absent_legacy_orientation.is_some() {
+                Quat::IDENTITY
+            } else {
+                Quat::from_array(row.rotation)
+            },
+        )?;
         let id = builder.add_node(node)?;
         let feature_id = {
             let node = id;
@@ -63,6 +71,7 @@ pub(super) fn read<'a, 'data: 'a>(
                 controls: u32::from_le_bytes([row.padding[0], row.padding[1], 0, 0]).into(),
                 cone: Vec2::from_array([0.; 2]),
                 modern: None,
+                absent_legacy_orientation,
                 directional_terms: None,
             }));
             builder.add_feature(node, payload)
@@ -160,6 +169,7 @@ pub(super) fn read<'a, 'data: 'a>(
                             ],
                             trailing_controls: row.unused,
                         }),
+                        absent_legacy_orientation: None,
                         directional_terms: None,
                     }));
                     builder.add_feature(node, payload)

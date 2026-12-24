@@ -145,6 +145,9 @@ callers editing other name tables.
 
 Legacy group paths are derived as `root_000.wmo`, `root_001.wmo`, and so on.
 GFID supplies group file-data IDs in group-order rows for successive LOD levels.
+When exporting additional levels, the modern MOHD LOD count includes the base
+row; placement LOD indices are zero-based. Missing intermediate GFID entries
+remain zero rather than shifting subsequent levels.
 An inconsistent declared GFID stride is rejected before requesting files.
 Changing a group's identity requires updating both the root reference and its
 registered bundle identity.
@@ -186,6 +189,17 @@ such as geometry cardinality, index and batch spans, string terminators, portal
 ranges, and BSP links and cycles. Bundle validation checks references to shared
 materials, lights, doodads, fog, volumes, and portal windows. Repeated known
 singleton tables are rejected by validation rather than silently choosing one.
+
+The MOPE portal-adjustment record carries a 16-bit portal index, a separate
+opaque high halfword, and three opaque adjustment words. Import validates the
+index and retains all other bits. A semantic portal owns at most one such
+adjustment; duplicate associations are ambiguous. Native plane-adjustment
+behavior remains unresolved.
+
+MOBS shadow-pass counts are unsigned 16-bit index counts, so a whole-triangle
+shadow window may include up to 65,535 index elements. The native material
+selector, inactive material slot, flags and opaque prefix/middle words are
+retained while the authored logical draw material remains authoritative.
 
 Encoding updates root group, portal, and doodad-set counts from their owning
 tables when present. `synchronize_counts()` applies those updates to the editable

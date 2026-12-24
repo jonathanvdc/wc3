@@ -8,7 +8,7 @@ use wc3::model::{
     formats::wmo::{self, Bundle, Dialect, FileKey, Group, GroupKey, Root},
     WorldImageResource,
 };
-use wmo::{codec::Array, group::GroupChunk, records as r, root::RootChunk};
+use wmo::{codec::Array, group::GroupChunk, records as r, root::RootChunk, Validate as _};
 fn fixture<D: Dialect>() -> Bundle<'static, D> {
     let mut root = Root::<D>::new();
     root.header_mut().wmo_id = 55;
@@ -96,6 +96,132 @@ fn modern() {
     roundtrip::<wmo::Dragonflight>();
     roundtrip::<wmo::WarWithin>();
 }
+#[test]
+fn sparse_modern_group_lods_export_base_inclusive_count() {
+    use wmo::records::HeaderTailField;
+    let mut source = fixture::<wmo::WarWithin>();
+    let base = source.group(GroupKey { index: 0, lod: 0 }).unwrap().clone();
+    source
+        .root
+        .insert_chunk(
+            2,
+            RootChunk::GroupFileIds(Array::from_records(&[100u32, 0, 0, 400]).unwrap()),
+        )
+        .unwrap();
+    source.root.header_mut().tail.set_lod_count(4);
+    let mut flags = source.root.header().flags();
+    flags.set_has_group_lods(true);
+    source.root.header_mut().tail.set_flags(flags);
+    source.insert_group(
+        GroupKey { index: 0, lod: 0 },
+        FileKey::FileId(100),
+        base.clone(),
+    );
+    source.insert_group(GroupKey { index: 0, lod: 3 }, FileKey::FileId(400), base);
+    source.validate_complete().unwrap();
+    let model = io::wmo::import(&source, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let output = io::wmo::export::<wmo::WarWithin>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    output.validate_complete().unwrap();
+    assert_eq!(output.root.header().lod_count(), 4);
+    assert!(output.root.header().flags().has_group_lods());
+    let ids = output
+        .root
+        .chunks()
+        .find_map(|chunk| match chunk {
+            RootChunk::GroupFileIds(ids) => {
+                Some(ids.iter().collect::<Result<Vec<_>, _>>().unwrap())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(ids, [100, 0, 0, 400]);
+    assert!(output.group(GroupKey { index: 0, lod: 3 }).is_some());
+}
+
+#[test]
+fn legacy_point_light_absent_orientation_roundtrips_without_relaxing_directional_validation() {
+    use wc3::model::profiles::wmo::Node;
+    use wc3::model::Quat;
+    let mut source = fixture::<wmo::Classic>();
+    let absent = [-0., 0., -0., 0.];
+    let mut light = r::Light {
+        kind: r::LightKind::Omni,
+        rotation: absent,
+        color: [11, 22, 33, 44],
+        intensity: 2.,
+        ..Default::default()
+    };
+    let insert = |source: &mut Bundle<'_, wmo::Classic>, light: &r::Light| {
+        source
+            .root
+            .insert_chunk(
+                2,
+                RootChunk::Lights(Array::from_records(std::slice::from_ref(light)).unwrap()),
+            )
+            .unwrap();
+        source.root.synchronize_counts().unwrap();
+    };
+    insert(&mut source, &light);
+    let mut model = io::wmo::import(&source, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let (node_id, _) = model
+        .features()
+        .iter()
+        .find_map(|(_, feature)| {
+            if let Node::Light(light) = &feature.payload {
+                assert_eq!(
+                    light.absent_legacy_orientation,
+                    Some([true, false, true, false])
+                );
+                Some((feature.node, light))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let rotation = model.node(node_id).unwrap().transform.rotation;
+    assert_eq!(*model.values().get(rotation).unwrap(), Quat::IDENTITY);
+    let roundtrip = |model: &wc3::model::Model<'_, wc3::model::profiles::Wmo>| {
+        let output = io::wmo::export::<wmo::Classic>(model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        let row = output
+            .root
+            .chunks()
+            .find_map(|chunk| match chunk {
+                RootChunk::Lights(rows) => Some(rows.get(0).unwrap().unwrap()),
+                _ => None,
+            })
+            .unwrap();
+        row
+    };
+    assert_eq!(
+        roundtrip(&model).rotation.map(f32::to_bits),
+        absent.map(f32::to_bits)
+    );
+    let authored = Quat::from_rotation_x(0.8);
+    model
+        .edit(|builder| builder.values_mut().set(rotation, authored))
+        .unwrap();
+    assert_eq!(roundtrip(&model).rotation, authored.to_array());
+    for kind in [r::LightKind::Spot, r::LightKind::Directional] {
+        light.kind = kind;
+        let mut source = fixture::<wmo::Classic>();
+        insert(&mut source, &light);
+        assert!(io::wmo::import(&source, &ImportOptions::default()).is_err());
+    }
+    light.kind = r::LightKind::Omni;
+    light.rotation[0] = f32::NAN;
+    let mut source = fixture::<wmo::Classic>();
+    insert(&mut source, &light);
+    assert!(io::wmo::import(&source, &ImportOptions::default()).is_err());
+}
+
 #[test]
 fn region_lights_are_independent_editable_features() {
     let mut source = fixture::<wmo::Classic>();
@@ -462,8 +588,115 @@ fn unknown_payloads_are_rejected_or_dropped_before_rebuilding_files() {
 }
 
 #[test]
+fn full_unsigned_shadow_batch_round_trips_with_native_flags_and_inactive_material() {
+    let mut source = fixture::<wmo::WarWithin>();
+    let key = GroupKey { index: 0, lod: 0 };
+    let group = source.group_mut(key).unwrap();
+    let index_count = u16::MAX;
+    let indices = [0u16, 1, 2].repeat(usize::from(index_count) / 3);
+    let triangles = vec![r::Triangle::default(); indices.len() / 3];
+    for chunk in group.chunks_mut() {
+        match chunk {
+            GroupChunk::Indices(rows) => *rows = Array::from_records(&indices).unwrap(),
+            GroupChunk::Triangles(rows) => *rows = Array::from_records(&triangles).unwrap(),
+            _ => {}
+        }
+    }
+    let native = r::ShadowBatch {
+        reserved_prefix: [0x12; 10],
+        large_material: 0,
+        start: 0,
+        count: index_count,
+        reserved_middle: [0x34; 4],
+        flags: r::BatchFlags(0x86),
+        material: 0xfe,
+    };
+    group.chunks_mut().push(GroupChunk::ShadowBatches(
+        Array::from_records(&[native]).unwrap(),
+    ));
+    source.validate_complete().unwrap();
+    let imported = io::wmo::import(&source, &ImportOptions::default()).unwrap();
+    let asset = imported.value;
+    let output = io::wmo::export::<wmo::WarWithin>(&asset, &ExportOptions::default())
+        .unwrap()
+        .value;
+    output.validate_complete().unwrap();
+    let group = output.group(key).unwrap();
+    let rows = group
+        .chunks()
+        .iter()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.get(0).unwrap().unwrap(), native);
+    let encoded = group.encode().unwrap();
+    let decoded = Group::<wmo::WarWithin>::decode(&encoded).unwrap();
+    assert_eq!(
+        decoded.chunks().iter().find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => rows.get(0).map(|row| row.unwrap()),
+            _ => None,
+        }),
+        Some(native)
+    );
+
+    let group = source.group_mut(key).unwrap();
+    let row = group
+        .chunks_mut()
+        .iter_mut()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    *row = Array::from_records(&[r::ShadowBatch { start: 3, ..native }]).unwrap();
+    assert!(source
+        .validate_complete()
+        .unwrap_err()
+        .to_string()
+        .contains("shadow batch range"));
+    let group = source.group_mut(key).unwrap();
+    let row = group
+        .chunks_mut()
+        .iter_mut()
+        .find_map(|chunk| match chunk {
+            GroupChunk::ShadowBatches(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    *row = Array::from_records(&[r::ShadowBatch {
+        count: index_count - 1,
+        ..native
+    }])
+    .unwrap();
+    source.validate_complete().unwrap();
+    let error = io::wmo::import(&source, &ImportOptions::default()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("shadow pass must cover whole triangles"));
+}
+
+#[test]
 fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
     let mut source = fixture::<wmo::Classic>();
+    let native_extra = r::PortalExtra {
+        portal_index: 0,
+        reserved: 0xabcd,
+        unknown: [0x01234567, 0xffffffff, 3],
+    };
+    // The payload has a 16-bit index and independent high halfword in the
+    // first native word, followed by three opaque words.
+    let payload = [
+        0, 0, 0xcd, 0xab, 0x67, 0x45, 0x23, 0x01, 0xff, 0xff, 0xff, 0xff, 3, 0, 0, 0,
+    ];
+    let RootChunk::PortalExtras(decoded) =
+        RootChunk::<wmo::Classic>::decode(*b"MOPE", &payload, 0).unwrap()
+    else {
+        panic!("expected portal extras")
+    };
+    assert_eq!(decoded.get(0).unwrap().unwrap(), native_extra);
     source.root.header_mut().portal_count = 1;
     for chunk in [
         RootChunk::PortalVertices(
@@ -477,6 +710,7 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
             }])
             .unwrap(),
         ),
+        RootChunk::PortalExtras(Array::from_records(std::slice::from_ref(&native_extra)).unwrap()),
         RootChunk::PortalRefs(
             Array::from_records(&[r::PortalRef {
                 portal_index: 0,
@@ -503,6 +737,9 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
         .value;
     let world = asset.systems().iter().next().unwrap().1;
     assert_eq!(world.portals.len(), 1);
+    let adjustment = world.portals[0].adjustment.unwrap();
+    assert_eq!(adjustment.reserved, native_extra.reserved);
+    assert_eq!(adjustment.words, native_extra.unknown);
     let region = &asset.instances().iter().next().unwrap().1.properties;
     assert_eq!(region.portals[0].portal.index, 0);
     assert_eq!(region.portals[0].neighbor.index, 0);
@@ -511,6 +748,46 @@ fn portals_are_scoped_authoring_relationships_and_rebuild_native_windows() {
         .value;
     output.validate_complete().unwrap();
     assert_eq!(output.root.header().portal_count, 1);
+    let encoded = output.root.encode().unwrap();
+    let decoded = Root::<wmo::Classic>::decode(&encoded).unwrap();
+    assert_eq!(
+        decoded.chunks().find_map(|chunk| match chunk {
+            RootChunk::PortalExtras(rows) => Some(rows.as_bytes()),
+            _ => None,
+        }),
+        Some(payload.as_slice())
+    );
+    let mut bad = source.root.clone();
+    bad.remove_chunks(*b"MOPE");
+    bad.insert_chunk(
+        bad.chunks().count(),
+        RootChunk::PortalExtras(
+            Array::from_records(&[r::PortalExtra {
+                portal_index: 1,
+                ..native_extra.clone()
+            }])
+            .unwrap(),
+        ),
+    )
+    .unwrap();
+    assert!(bad
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("portal extra index"));
+    let mut duplicate = source.clone();
+    duplicate.root.remove_chunks(*b"MOPE");
+    duplicate
+        .root
+        .insert_chunk(
+            duplicate.root.chunks().count(),
+            RootChunk::PortalExtras(
+                Array::from_records(&[native_extra.clone(), native_extra]).unwrap(),
+            ),
+        )
+        .unwrap();
+    let error = io::wmo::import(&duplicate, &ImportOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("multiple adjustments"));
     assert_eq!(
         output
             .group(GroupKey { index: 0, lod: 0 })

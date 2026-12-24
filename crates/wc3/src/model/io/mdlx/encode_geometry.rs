@@ -80,14 +80,18 @@ pub(super) fn write<'a, 'data, T: Dialect>(
                         .unsupported_source(Location::new().field("mesh").field("name"), error)?;
                 }
             }
-            if let Some(lod) = instance.lod {
-                if let Err(error) = geoset.try_set_level_of_detail(lod) {
-                    if lod != 0 {
-                        encoder.context.unsupported_source(
-                            Location::new().field("mesh").field("lod"),
-                            error,
-                        )?;
-                    }
+            if instance.lod == Some(u32::MAX) {
+                encoder.context.unsupported(
+                    Location::new().field("mesh").field("lod"),
+                    "the native MDLX all-bits-set LOD sentinel denotes shared geometry, not a numbered level",
+                )?;
+            }
+            let lod = instance.lod.unwrap_or(u32::MAX);
+            if let Err(error) = geoset.try_set_level_of_detail(lod) {
+                if lod != 0 && lod != u32::MAX {
+                    encoder
+                        .context
+                        .unsupported_source(Location::new().field("mesh").field("lod"), error)?;
                 }
             }
             geoset.set_uv_sets(mesh.texture_coordinates().iter().map(packed).collect());

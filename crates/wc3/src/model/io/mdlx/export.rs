@@ -1,6 +1,6 @@
 //! Native Warcraft III export over independent logical models.
 use super::billboard;
-use super::encode_animation::{unsigned_frame, Encoder};
+use super::encode_animation::{unsigned_frame, Encoder, Timeline};
 use crate::model::conversion::{Context, Conversion, Error, ExportOptions};
 use crate::model::error::Location;
 use crate::model::formats::mdlx::mdx::FixedText;
@@ -51,20 +51,11 @@ pub(in crate::model::io::mdlx) fn write<'a, 'data, T: Dialect>(
         )?);
     }
     result.set_global_sequences(&periods);
+    let timeline = Timeline::new(model, &mut context)?;
     let mut sequences = Vec::new();
-    for (_, clip) in model.clips() {
+    for (id, clip) in model.clips() {
         let metadata = &clip.properties;
-        let start = clip.source_start.as_seconds();
-        let first = unsigned_frame(
-            start,
-            &mut context,
-            &Location::new().field("clip").field("start"),
-        )?;
-        let last = unsigned_frame(
-            start + clip.duration().as_seconds(),
-            &mut context,
-            &Location::new().field("clip").field("end"),
-        )?;
+        let [first, last] = timeline.sequences[&id];
         let mut sequence = Sequence::new(clip.name(), [first, last]).map_err(|error| {
             Error::from_source(Location::new().field("clip").field("name"), error)
         })?;
@@ -137,6 +128,7 @@ pub(in crate::model::io::mdlx) fn write<'a, 'data, T: Dialect>(
     let mut encoder = Encoder {
         model,
         globals,
+        timeline,
         context: &mut context,
         used: Default::default(),
     };

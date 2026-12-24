@@ -15,6 +15,62 @@ fn source() -> mdlx::Document<'static, mdlx::V800> {
     mdlx::Document::decode_mdl(include_str!("../../fixtures/mdl/quad_model.mdl")).unwrap()
 }
 #[test]
+fn shared_geoset_lod_sentinel_is_not_a_numbered_level() {
+    let reforged = include_str!("../../fixtures/mdl/quad_model.mdl")
+        .replace("FormatVersion 800", "FormatVersion 900");
+    let mut native = mdlx::Document::<mdlx::V900>::decode_mdl(&reforged).unwrap();
+    for (raw, expected) in [(0, Some(0)), (2, Some(2)), (u32::MAX, None)] {
+        native
+            .geosets_mut()
+            .next()
+            .unwrap()
+            .set_level_of_detail(raw);
+        let model = io::mdlx::import(&native, &ImportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(model.instances().values().next().unwrap().lod, expected);
+        let output = io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(output.geosets().next().unwrap().level_of_detail(), raw);
+    }
+
+    let classic = source();
+    let mut model = io::mdlx::import(&classic, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let (id, instance) = model.instances().iter().next().unwrap();
+    assert_eq!(instance.lod, None);
+    let output = io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    assert_eq!(output.geosets().next().unwrap().level_of_detail(), u32::MAX);
+    let mut instance = instance.clone();
+    instance.lod = Some(u32::MAX);
+    model
+        .edit(|draft| draft.set_instance(id, instance))
+        .unwrap();
+    assert!(io::mdlx::export::<mdlx::V900>(&model, &ExportOptions::default()).is_err());
+    let output = io::mdlx::export::<mdlx::V900>(
+        &model,
+        &ExportOptions {
+            loss_policy: conversion::LossPolicy::Drop,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(output
+        .report
+        .issues
+        .iter()
+        .any(|issue| issue.path == "mesh.lod" && issue.kind == conversion::IssueKind::Dropped));
+    assert_eq!(
+        output.value.geosets().next().unwrap().level_of_detail(),
+        u32::MAX
+    );
+}
+
+#[test]
 fn native_model_sequence_and_geoset_metadata_rebuilds_without_source_bytes() {
     let mut source = source();
     let mut info = source.model_info().unwrap();
@@ -595,4 +651,231 @@ fn crystal_non_six_legacy_layers_remain_independent() {
             .iter()
             .all(|step| matches!(step.shader, profile::Shader::ReforgedCrystal(_))));
     }
+}
+
+#[test]
+fn independently_selected_overlapping_clips_preserve_bone_and_surface_playback() {
+    use wc3::model::{Animation, AnimationSample, Clip, Curve, EventOccurrence, Quat, Time, Track};
+    let mut native = source();
+    native.materials_mut().next().unwrap().layers[0].texture_animation_id = 0;
+    native.set_texture_animations([mdlx::animation::TextureAnimation::new()]);
+    let mut geo = mdlx::animation::GeosetAnimation::new(0);
+    geo.flags.set_color(true);
+    native.set_geoset_animations([geo]);
+    native.set_global_sequences(&[2000]);
+    native.set_event_objects([mdlx::scene::EventObject::new(
+        mdlx::scene::Node::new("Event", 1).unwrap(),
+        u32::MAX,
+        &[],
+    )]);
+    native.set_pivot_points(&[[0.; 3]; 2]);
+    let mut model = io::mdlx::import(&native, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let old_clip = model.clips().iter().next().unwrap().0;
+    let event = model.event_sources().iter().next().unwrap().0;
+    let clock = model.clocks().iter().next().unwrap().0;
+    let properties = |model: &Model<'_, Mdlx>| {
+        let node = model
+            .nodes()
+            .iter()
+            .find(|(_, n)| n.name == "Bone_Root")
+            .unwrap()
+            .1;
+        let input = model.materials().iter().next().unwrap().1.surface.steps[0]
+            .shader
+            .inputs();
+        let geo = model
+            .features()
+            .iter()
+            .find_map(|(_, f)| match &f.payload {
+                profile::Node::GeometryAnimation(geo) => Some(geo),
+                _ => None,
+            })
+            .unwrap();
+        (
+            node.transform.translation,
+            node.transform.rotation,
+            node.transform.scale,
+            input.opacity,
+            input.binding.coordinates.transform.translation,
+            input.binding.coordinates.transform.scale,
+            geo.color,
+        )
+    };
+    let (translation, rotation, scale, opacity, uv, uv_scale, tint) = properties(&model);
+    let time = |v| Time::seconds(v).unwrap();
+    let mut clips = vec![old_clip];
+    model
+        .edit(|builder| {
+            builder.values_mut().set(translation, Vec3::splat(37.))?;
+            builder.values_mut().set(uv_scale, Vec3::splat(1.7))?;
+            let global = builder.add_animation(Animation {
+                tracks: vec![DynamicTrack::Vector3(Track {
+                    target: scale,
+                    clock: TimeSource::Shared(clock),
+                    curve: Curve::linear(
+                        vec![time(0.), time(2.)],
+                        vec![Vec3::ONE, Vec3::splat(2.)].into_packed_array(),
+                    )
+                    .unwrap(),
+                })],
+                ..Default::default()
+            });
+            builder.add_global_animation(global)?;
+            for (index, name) in ["Open", "Close", "Idle"].into_iter().enumerate() {
+                let index = index as f32;
+                let vector = |slot, a, b| {
+                    DynamicTrack::Vector3(Track {
+                        target: slot,
+                        clock: TimeSource::Animation,
+                        curve: Curve::linear(
+                            vec![time(0.), time(1.)],
+                            vec![a, b].into_packed_array(),
+                        )
+                        .unwrap(),
+                    })
+                };
+                let mut tracks = vec![
+                    DynamicTrack::Rotation(Track {
+                        target: rotation,
+                        clock: TimeSource::Animation,
+                        curve: Curve::linear(
+                            vec![time(0.), time(1.)],
+                            vec![
+                                Quat::from_rotation_x(index * 0.3),
+                                Quat::from_rotation_x(index * 0.3 + 0.2),
+                            ]
+                            .into_packed_array(),
+                        )
+                        .unwrap(),
+                    }),
+                    DynamicTrack::Scalar(Track {
+                        target: opacity,
+                        clock: TimeSource::Animation,
+                        curve: Curve::linear(
+                            vec![time(0.), time(1.)],
+                            vec![index * 0.2, index * 0.2 + 0.1].into_packed_array(),
+                        )
+                        .unwrap(),
+                    }),
+                    vector(uv, Vec3::splat(index * 0.2), Vec3::splat(index * 0.2 + 0.1)),
+                    vector(
+                        tint,
+                        Vec3::splat(index * 0.2),
+                        Vec3::splat(index * 0.2 + 0.1),
+                    ),
+                ];
+                // The final clip selects no translation curve; authored rest still applies.
+                if index != 2. {
+                    tracks.push(vector(
+                        translation,
+                        Vec3::splat(index * 10.),
+                        Vec3::splat(index * 10. + 10.),
+                    ));
+                }
+                let local = builder.add_animation(Animation {
+                    tracks,
+                    ..Default::default()
+                });
+                builder.add_animation_event(
+                    local,
+                    EventOccurrence {
+                        source: event,
+                        time: time(0.5),
+                    },
+                )?;
+                let clip = Clip::named(name)
+                    .once()
+                    .with_duration(time(1.))
+                    .with_animation(local);
+                if index == 0. {
+                    builder.set_clip(old_clip, clip)?;
+                } else {
+                    clips.push(builder.add_clip(clip)?);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let output = io::mdlx::export::<mdlx::V800>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    let intervals = output.sequences().map(|s| s.interval).collect::<Vec<_>>();
+    assert_eq!(intervals, [[0, 1000], [1001, 2001], [2002, 3002]]);
+    assert_eq!(
+        *output.event_objects().next().unwrap().frames(),
+        [500, 1501, 2502]
+    );
+    assert_eq!(output.global_sequences(), [2000]);
+    let bytes = output.encode_mdx().unwrap();
+    let decoded = io::mdlx::decode_mdx(&bytes, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let (dst_t, dst_r, dst_s, dst_o, dst_uv, dst_uv_scale, dst_tint) = properties(&decoded);
+    for (&src, (dst, _)) in clips.iter().zip(decoded.clips()) {
+        for local in [0., 0.2, 0.5, 0.9, 1.] {
+            let values = |model: &Model<'_, Mdlx>, clip| {
+                model
+                    .animation_sample(AnimationSample {
+                        clip: Some(clip),
+                        clip_time: time(local),
+                        shared_time: time(0.7),
+                    })
+                    .unwrap()
+                    .evaluate()
+            };
+            let src = values(&model, src);
+            let dst = values(&decoded, dst);
+            assert!((*src.get(translation).unwrap() - *dst.get(dst_t).unwrap()).length() < 1e-5);
+            assert!(
+                src.get(rotation)
+                    .unwrap()
+                    .dot(*dst.get(dst_r).unwrap())
+                    .abs()
+                    > 0.99999
+            );
+            assert!((*src.get(scale).unwrap() - *dst.get(dst_s).unwrap()).length() < 1e-5);
+            assert!((src.get(opacity).unwrap() - dst.get(dst_o).unwrap()).abs() < 1e-5);
+            assert!((*src.get(uv).unwrap() - *dst.get(dst_uv).unwrap()).length() < 1e-5);
+            assert!(
+                (*src.get(uv_scale).unwrap() - *dst.get(dst_uv_scale).unwrap()).length() < 1e-5
+            );
+            assert!((*src.get(tint).unwrap() - *dst.get(dst_tint).unwrap()).length() < 1e-5);
+        }
+    }
+    // A single native track has one interpolation assignment. A genuinely different
+    // mode in another non-constant clip is rejected by default and recorded on lossy export.
+    let mut mixed = model.clone();
+    mixed
+        .edit(|builder| {
+            let id = builder.model().clip(clips[1]).unwrap().animations[0];
+            let mut animation = builder.model().animation(id).unwrap().clone();
+            for channel in &mut animation.tracks {
+                if let DynamicTrack::Scalar(track) = channel {
+                    if track.target == opacity {
+                        track.curve =
+                            Curve::step(track.curve.times().clone(), track.curve.values().clone())
+                                .unwrap();
+                    }
+                }
+            }
+            builder.set_animation(id, animation)
+        })
+        .unwrap();
+    let error = io::mdlx::export::<mdlx::V800>(&mixed, &ExportOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("different interpolation"));
+    let lossy = io::mdlx::export::<mdlx::V800>(
+        &mixed,
+        &ExportOptions {
+            loss_policy: wc3::model::conversion::LossPolicy::Drop,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(lossy
+        .report
+        .issues
+        .iter()
+        .any(|issue| issue.description.contains("different interpolation")));
 }

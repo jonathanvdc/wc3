@@ -89,6 +89,128 @@ fn native_triangle() -> m2::Bundle<'static, m2::Flat<m2::V256>> {
     m2::Bundle::from_model(model)
 }
 
+#[test]
+fn lod_configuration_round_trips_without_changing_authored_levels() {
+    let mut source = native_triangle();
+    let second = source.model.core().skins[0].clone();
+    source.model.core_mut().skins.push(second);
+    let imported = io::m2::import(&source, &ImportOptions::default()).unwrap();
+    assert!(imported.value.metadata().lod.is_none());
+    let mut modern =
+        io::m2::export::<m2::Chunked<m2::V274>>(&imported.value, &ExportOptions::default())
+            .unwrap()
+            .value;
+    let native = m2::chunks::LodConfiguration {
+        flags: m2::records::LodFlags::from_bits_retain(0x800c),
+        lod_count: 4,
+        lod_distance: 740.25,
+        particle_bone_lod: [3, 7, 127, 255],
+        lod_scale_raw: 3073,
+        lod_batch_count: 9,
+        reserved: 0xab,
+    };
+    modern
+        .model
+        .insert_extension(0, m2::chunks::Chunk::Lod(native.clone()))
+        .unwrap();
+    let input = modern.encode().unwrap();
+    let decoded = m2::Bundle::<m2::Chunked<m2::V274>>::decode(
+        &input.model,
+        m2::FileKey::Root,
+        |dependency| Ok(input.files.get(&dependency.key).map(Vec::as_slice)),
+    )
+    .unwrap();
+    let imported = io::m2::import(&decoded, &ImportOptions::default()).unwrap();
+    let lod = imported.value.metadata().lod.unwrap();
+    let universal = imported.value.clone().widen::<sm::profiles::Universal>();
+    let ModelMetadata::M2(metadata) = universal.metadata() else {
+        panic!("expected M2 metadata");
+    };
+    assert_eq!(metadata.lod, Some(lod));
+    let levels = |model: &sm::Model<'_, mp::M2>| {
+        let mut values: Vec<_> = model
+            .instances()
+            .iter()
+            .map(|(_, instance)| instance.lod)
+            .collect();
+        values.sort();
+        values.dedup();
+        values
+    };
+    assert_eq!(levels(&imported.value), vec![Some(0), Some(1)]);
+    assert_eq!(lod.flags.bits(), 0x800c);
+    assert_eq!(lod.lod_count, 4);
+    assert_eq!(lod.lod_distance.to_bits(), native.lod_distance.to_bits());
+    assert_eq!(lod.particle_bone_lod, native.particle_bone_lod);
+    assert_eq!(lod.lod_scale_raw, native.lod_scale_raw);
+    assert_eq!(lod.lod_batch_count, native.lod_batch_count);
+    assert_eq!(lod.reserved, native.reserved);
+    let output =
+        io::m2::export::<m2::Chunked<m2::V274>>(&imported.value, &ExportOptions::default())
+            .unwrap()
+            .value;
+    let encoded = output.encode().unwrap();
+    let roundtrip = m2::Bundle::<m2::Chunked<m2::V274>>::decode(
+        &encoded.model,
+        m2::FileKey::Root,
+        |dependency| Ok(encoded.files.get(&dependency.key).map(Vec::as_slice)),
+    )
+    .unwrap();
+    assert_eq!(
+        roundtrip.model.extensions().find_map(|chunk| match chunk {
+            m2::chunks::Chunk::Lod(value) => Some(value),
+            _ => None,
+        }),
+        Some(&native)
+    );
+    assert_eq!(
+        io::m2::import(&roundtrip, &ImportOptions::default())
+            .unwrap()
+            .value
+            .metadata()
+            .lod,
+        Some(lod)
+    );
+    assert_eq!(roundtrip.skin(0, false).unwrap().profile.sections[0].id, 17);
+    assert_eq!(roundtrip.skin(1, false).unwrap().profile.sections[0].id, 17);
+    assert_eq!(
+        levels(
+            &io::m2::import(&roundtrip, &ImportOptions::default())
+                .unwrap()
+                .value
+        ),
+        vec![Some(0), Some(1)]
+    );
+    assert!(
+        io::m2::export::<m2::Flat<m2::V274>>(&imported.value, &ExportOptions::default()).is_err()
+    );
+    let dropped = io::m2::export::<m2::Flat<m2::V274>>(
+        &imported.value,
+        &ExportOptions {
+            loss_policy: LossPolicy::Drop,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(dropped
+        .report
+        .issues
+        .iter()
+        .any(|issue| issue.path == "m2.lod"));
+    assert!(io::m2::import(&dropped.value, &ImportOptions::default())
+        .unwrap()
+        .value
+        .metadata()
+        .lod
+        .is_none());
+    modern
+        .model
+        .insert_extension(0, m2::chunks::Chunk::Lod(native))
+        .unwrap();
+    let error = io::m2::import(&modern, &ImportOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("multiple LDV1"));
+}
+
 fn particle_program_bundle(programs: &[[u8; 2]]) -> m2::Bundle<'static, m2::Chunked<m2::V274>> {
     let source = native_triangle();
     let imported = io::m2::import(&source, &ImportOptions::default()).unwrap();

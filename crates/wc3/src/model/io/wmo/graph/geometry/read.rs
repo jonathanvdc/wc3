@@ -300,7 +300,7 @@ pub(in crate::model::io::wmo::graph) fn read<'a, D: Dialect>(
                 let row = row.map_err(|error| {
                     Error::from_source(Location::new().field("world").field("shadow"), error)
                 })?;
-                if row.start < 0 || row.count < 0 || row.start % 3 != 0 || row.count % 3 != 0 {
+                if row.start < 0 || row.start % 3 != 0 || row.count % 3 != 0 {
                     return Err(Error::requirement(
                         Location::new().field("world").field("shadow"),
                         "shadow pass must cover whole triangles",
@@ -340,6 +340,11 @@ pub(in crate::model::io::wmo::graph) fn read<'a, D: Dialect>(
                                     row.reserved_middle[index * 2 + 1],
                                 ])
                             }),
+                            encoding: crate::model::profiles::wmo::ShadowMaterialEncoding {
+                                flags: row.flags.bits(),
+                                large_material: row.large_material,
+                                material: row.material,
+                            },
                         },
                         ..Default::default()
                     }),

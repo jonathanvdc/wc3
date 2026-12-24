@@ -202,7 +202,10 @@ pub(super) fn read<'source, 'a, D: Dialect, S: Storage<'source, 'a>>(
                 mesh: mesh_id,
                 skin: Some(skin),
                 draws: vec![Draw::new(subset, Default::default())],
-                lod: mesh.try_level_of_detail().ok(),
+                lod: mesh
+                    .try_level_of_detail()
+                    .ok()
+                    .filter(|&lod| lod != u32::MAX),
                 selection_group: mesh.selection_group,
             },
             vec![material],

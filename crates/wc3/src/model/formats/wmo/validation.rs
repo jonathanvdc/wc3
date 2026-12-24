@@ -174,7 +174,7 @@ pub(crate) fn validate_tables<D: Dialect>(
     if let Some(extras) = portal_extras {
         for extra in extras.iter() {
             index(
-                extra?.portal_index as usize,
+                usize::from(extra?.portal_index),
                 portal_count,
                 "portal extra index",
             )?;

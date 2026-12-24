@@ -16,7 +16,8 @@ in any prepared level causes preparation to fail, even if that level would initi
 be hidden.
 
 Semantic draws without a level are common geometry and remain visible across
-selected levels. Native adapters preserve the corresponding sentinel convention.
+selected levels. MDLX maps the all-bits-set native level (`0xffffffff`) to shared
+geometry, not a numbered level; Classic models without an LOD field are also shared.
 Models containing only common geometry expose level zero for selection. Exact native
 behavior for mixed common/numbered geometry remains unverified.
 
@@ -111,3 +112,6 @@ node-pose scheduling contract in
 `LodState::selected_level()` exposes the current selection. The shared
 [viewer/capture tool](../tools.md) accepts fixed and automatic policy controls.
 Thresholds are configurable renderer policy rather than native game quality presets.
+The M2 adapter retains authored LDV1 selection and particle controls in model
+metadata; the renderer selects the actual authored skin levels using its own
+policy, not the native LDV1 distance/scale formula or particle-bone suppression.

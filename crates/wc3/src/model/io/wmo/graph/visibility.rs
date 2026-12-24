@@ -72,7 +72,19 @@ pub(super) fn read<'a, 'data: 'a>(
                             "adjustment references absent portal",
                         )
                     })?;
-                portal.adjustment = Some(row.unknown);
+                if portal
+                    .adjustment
+                    .replace(profile::PortalAdjustment {
+                        reserved: row.reserved,
+                        words: row.unknown,
+                    })
+                    .is_some()
+                {
+                    return Err(Error::requirement(
+                        Location::new().field("world").field("portal"),
+                        "multiple adjustments for the same portal are ambiguous",
+                    ));
+                }
             }
         }
     }
@@ -154,15 +166,16 @@ pub(super) fn write<'a, D: Dialect>(
             plane: (portal.plane).to_array(),
         });
         vertices.extend(portal.vertices.iter());
-        if let Some(unknown) = portal.adjustment {
+        if let Some(adjustment) = portal.adjustment {
             extras.push(PortalExtra {
-                portal_index: u32::try_from(index).map_err(|_| {
+                portal_index: u16::try_from(index).map_err(|_| {
                     Error::requirement(
                         Location::new().field("world").field("portal"),
-                        "portal count exceeds capacity",
+                        "portal index exceeds native capacity",
                     )
                 })?,
-                unknown,
+                reserved: adjustment.reserved,
+                unknown: adjustment.words,
             });
         }
     }

@@ -1,7 +1,6 @@
 //! Authoring limits inherent to Warcraft III rather than a particular native dialect.
 use super::{Mdlx, Node};
 use crate::model::error::{Location, ProfileError, ProfileKind, ProfileViolation};
-use crate::model::AnimationId;
 use crate::model::{Billboard, DynamicTrack, Error, Interpolation, Model, TimeSource, Transform};
 pub(super) fn model(value: &Model<'_, Mdlx>) -> Result<(), Error> {
     value.validate_animation_consumers()?;
@@ -15,7 +14,8 @@ pub(super) fn model(value: &Model<'_, Mdlx>) -> Result<(), Error> {
             }
         }
     }
-    let mut ordinary_selection: Option<Vec<AnimationId>> = None;
+    // Independent ordinary selections are representable by disjoint native intervals.
+    // Shared-clock selections still belong to the whole model.
     for (id, clip) in value.clips() {
         if clip.animations.iter().any(|id| {
             let animation = value.animation(*id).expect("validated selection");
@@ -38,45 +38,6 @@ pub(super) fn model(value: &Model<'_, Mdlx>) -> Result<(), Error> {
                 ProfileError::new(ProfileKind::Mdlx, ProfileViolation::SharedClockSelection),
             ));
         }
-
-        let selection: Vec<_> = clip
-            .animations
-            .iter()
-            .copied()
-            .filter(|id| {
-                let animation = value.animation(*id).expect("validated selection");
-                animation
-                    .tracks
-                    .iter()
-                    .any(|channel| channel.clock() == TimeSource::Animation)
-                    || animation.events.values().any(|event| {
-                        value
-                            .event_source(event.source)
-                            .expect("validated source")
-                            .clock
-                            == TimeSource::Animation
-                    })
-            })
-            .collect();
-        if ordinary_selection
-            .as_ref()
-            .is_some_and(|first| *first != selection)
-        {
-            return Err(Error::at(
-                Location::for_owner(id).field("animations"),
-                ProfileError::new(
-                    ProfileKind::Mdlx,
-                    ProfileViolation::OrdinaryAnimationSelection {
-                        expected: ordinary_selection
-                            .as_ref()
-                            .expect("previous selection")
-                            .clone(),
-                        actual: selection,
-                    },
-                ),
-            ));
-        }
-        ordinary_selection = Some(selection);
     }
     for channel in value.tracks() {
         validate_channel(channel)?;

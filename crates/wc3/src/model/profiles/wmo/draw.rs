@@ -13,6 +13,18 @@ pub enum Lighting {
     /// Authored illumination class whose behavior is unresolved.
     Unknown(u32),
 }
+/// Native shadow material selection alongside its opaque flags and inactive slot.
+/// The draw's logical material identity remains authoritative; export updates the
+/// selected slot while preserving the other bits and slot when possible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShadowMaterialEncoding {
+    /// Complete native batch flags, including the original large-material selector.
+    pub flags: u8,
+    /// Native sixteen-bit material slot.
+    pub large_material: u16,
+    /// Native eight-bit material slot.
+    pub material: u8,
+}
 /// Purpose of an independently authored world-surface pass.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Pass {
@@ -25,6 +37,8 @@ pub enum Pass {
         controls: [u16; 5],
         /// Two additional controls with no established meanings.
         supplemental: [u16; 2],
+        /// Native selection representation and opaque flags.
+        encoding: ShadowMaterialEncoding,
     },
 }
 /// Complete world-surface draw controls independent of batch record revisions.
