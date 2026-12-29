@@ -1007,3 +1007,19 @@ fn compiled_property_sampling_throughput() {
         assert_eq!(checksum, (count * 2) as f32);
     }
 }
+
+#[test]
+fn exact_millisecond_offsets_preserve_boundaries_without_quantizing_other_times() {
+    for (start, delta) in [(700, 100), (1001, 2), (-700, 800), (2147483646, 1)] {
+        let ms = |value| time(f64::from(value) / 1000.);
+        assert_eq!(ms(start).checked_add(ms(delta)).unwrap(), ms(start + delta));
+        assert_eq!(ms(start + delta).checked_sub(ms(start)).unwrap(), ms(delta));
+    }
+    for offset in [0.1_f64.next_down(), 0.1_f64.next_up(), 0.00025] {
+        assert_eq!(
+            time(0.7).checked_add(time(offset)).unwrap(),
+            time(0.7 + offset)
+        );
+    }
+    assert!(time(f64::MAX).checked_add(time(f64::MAX)).is_err());
+}

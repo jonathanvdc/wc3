@@ -35,7 +35,10 @@ every selection of it. Use `add_animation_track` for explicit ownership.
 `TimeSource::Animation` evaluates ordinary tracks at the selected clip's
 `source_start` plus wrapped or clamped local playback time. Every clip selects an
 inclusive source interval whose length is its duration; `source_start` defaults to
-zero. Only keys inside that interval influence sampling. Animations keep their
+zero. Only keys inside that interval influence sampling. When the origin and
+offset are exact native millisecond times, playback and export combine them in
+milliseconds so the last key stays inside the interval. Fractional-millisecond
+inputs retain their seconds precision. Animations keep their
 authored timestamps, so overlapping clips can select the same curves without
 copying or shifting keys. For MDLX, shared-clock animations must be selected at
 model level. At native export, clips selecting a common ordinary timeline with

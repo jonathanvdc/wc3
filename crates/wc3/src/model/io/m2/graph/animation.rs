@@ -326,7 +326,7 @@ where
                 }
                 TimeSource::Shared(id) => (Time::default(), model.clock(id).unwrap().period()),
             };
-            let end = Time::seconds(source_start.as_seconds() + duration.as_seconds())?;
+            let end = source_start.checked_add(duration)?;
             let mut clipped = track.clone();
             clipped.curve = match track.clock {
                 TimeSource::Animation => track.curve.select_interval(source_start, end),
@@ -334,10 +334,7 @@ where
             };
             let track = &clipped;
             for (key, time) in track.curve.times().iter().enumerate() {
-                let time = time_ms(
-                    Time::seconds(time.as_seconds() - source_start.as_seconds())?,
-                    context,
-                )?;
+                let time = time_ms(time.checked_sub(source_start)?, context)?;
                 ts.push(if V::VERSION < 264 && global == u16::MAX {
                     time.checked_add(starts[index]).ok_or_else(|| {
                         Error::requirement(

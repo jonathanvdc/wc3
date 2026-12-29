@@ -562,23 +562,15 @@ where
             )
         } else {
             for (index, (id, clip)) in model.clips().iter().enumerate() {
+                let end = clip.source_start.checked_add(clip.duration())?;
                 leaves.push(
                     model
                         .clip_events(id)
                         .filter(|e| {
-                            e.source == source_id
-                                && e.time >= clip.source_start
-                                && e.time.as_seconds()
-                                    <= clip.source_start.as_seconds() + clip.duration().as_seconds()
+                            e.source == source_id && e.time >= clip.source_start && e.time <= end
                         })
                         .map(|e| {
-                            time_ms(
-                                Time::seconds(
-                                    e.time.as_seconds() - clip.source_start.as_seconds(),
-                                )?,
-                                context,
-                            )
-                            .and_then(|t| {
+                            time_ms(e.time.checked_sub(clip.source_start)?, context).and_then(|t| {
                                 if V::VERSION < 264 {
                                     t.checked_add(starts[index]).ok_or_else(|| {
                                         Error::requirement(

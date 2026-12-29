@@ -28,6 +28,31 @@ impl Time {
             ))
         }
     }
+
+    /// Adds an offset, preserving native integer-millisecond coordinates when
+    /// both operands round-trip exactly through the 32-bit millisecond range.
+    /// Returns an error if the result is nonfinite.
+    pub fn checked_add(self, offset: Self) -> Result<Self, Error> {
+        // Reconstructing 700 ms + 100 ms as seconds otherwise excludes the
+        // inclusive 800 ms key. Never widen an interval by an epsilon.
+        fn millis(seconds: f64) -> Option<f64> {
+            let ms = (seconds * 1000.).round();
+            (ms.abs() <= f64::from(u32::MAX) && ms / 1000. == seconds).then_some(ms)
+        }
+        if self.0 == 0. || offset.0 == 0. {
+            return Self::seconds(self.0 + offset.0);
+        }
+        match (millis(self.0), millis(offset.0)) {
+            (Some(start), Some(delta)) => Self::seconds((start + delta) / 1000.),
+            _ => Self::seconds(self.0 + offset.0),
+        }
+    }
+
+    /// Subtracts an origin using the same millisecond rules as [Self::checked_add].
+    pub fn checked_sub(self, origin: Self) -> Result<Self, Error> {
+        self.checked_add(Self(-origin.0))
+    }
+
     /// Time in seconds.
     pub const fn as_seconds(self) -> f64 {
         self.0

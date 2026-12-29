@@ -233,8 +233,7 @@ impl<'view, 'data> SampledAnimation<'view, 'data> {
             selection: self,
             times: SampleTimes {
                 animation: self.source_interval.map_or(clip, |(origin, _)| {
-                    Time::seconds(origin.as_seconds() + clip.as_seconds())
-                        .expect("validated mapping")
+                    origin.checked_add(clip).expect("validated mapping")
                 }),
                 shared: shared_time,
                 occurrence: None,
@@ -654,11 +653,13 @@ fn resolve_times(
 ) -> Result<ResolvedTimes, Error> {
     let policy = Some((duration, looping));
     let clip = normalize_clip(sample.clip_time, policy);
-    let animation = Time::seconds(origin.as_seconds() + clip.as_seconds())
+    let animation = origin
+        .checked_add(clip)
         .map_err(|error| error.with_context(Location::new().field("clip_time")))?;
     let interval = Some((
         origin,
-        Time::seconds(origin.as_seconds() + duration.as_seconds())
+        origin
+            .checked_add(duration)
             .map_err(|error| error.with_context(Location::new().field("duration")))?,
     ));
     Ok((policy, animation, interval))

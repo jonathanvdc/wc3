@@ -879,3 +879,111 @@ fn independently_selected_overlapping_clips_preserve_bone_and_surface_playback()
         .iter()
         .any(|issue| issue.description.contains("different interpolation")));
 }
+
+#[test]
+fn millisecond_clip_end_survives_sampling_and_independent_export() {
+    use mdlx::animation::{Animatable, Sequence, Track, ValueKeyframe};
+    use wc3::model::{AnimationProgram, AnimationSample, Time};
+    let mut native = source();
+    // 0.7 + 0.1 rounds just below the final key at 0.8 seconds.
+    let mut sequence = Sequence::new("Strike", [700, 800]).unwrap();
+    sequence.flags.set_non_looping(true);
+    native.set_sequences([sequence, Sequence::new("Idle", [700, 800]).unwrap()]);
+    native.bones_mut().next().unwrap().node.translation = Some(
+        Track::linear(
+            [
+                ValueKeyframe {
+                    frame: 700,
+                    value: [0.; 3],
+                },
+                ValueKeyframe {
+                    frame: 800,
+                    value: [10.; 3],
+                },
+                ValueKeyframe {
+                    frame: 801,
+                    value: [90.; 3],
+                },
+            ],
+            None,
+        )
+        .unwrap(),
+    );
+    native.materials_mut().next().unwrap().layers[0].alpha = Animatable::Both {
+        value: 1.,
+        track: Track::step(
+            [
+                ValueKeyframe {
+                    frame: 700,
+                    value: 1.,
+                },
+                ValueKeyframe {
+                    frame: 800,
+                    value: 0.,
+                },
+            ],
+            None,
+        )
+        .unwrap(),
+    };
+    native.set_event_objects([mdlx::scene::EventObject::new(
+        mdlx::scene::Node::new("Event", 1).unwrap(),
+        u32::MAX,
+        &[800, 801],
+    )]);
+    native.set_pivot_points(&[[0.; 3]; 2]);
+    let mut model = io::mdlx::import(&native, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let idle = model.clips().iter().nth(1).unwrap().0;
+    model
+        .edit(|builder| {
+            let mut clip = builder.model().clip(idle).unwrap().clone();
+            clip.animations.clear();
+            builder.set_clip(idle, clip)
+        })
+        .unwrap();
+    let check = |model: &Model<'_, Mdlx>| {
+        let (id, _) = model.clips().iter().next().unwrap();
+        let translation = model
+            .nodes()
+            .values()
+            .find(|node| node.name == "Bone_Root")
+            .unwrap()
+            .transform
+            .translation;
+        let opacity = model.materials().values().next().unwrap().surface.steps[0]
+            .shader
+            .inputs()
+            .opacity;
+        let program = AnimationProgram::compile(model);
+        let time = |s| Time::seconds(s).unwrap();
+        let request = AnimationSample {
+            clip: Some(id),
+            clip_time: time(0.05),
+            shared_time: time(0.),
+        };
+        for sample in [
+            model.animation_sample(request).unwrap(),
+            program.sample(request).unwrap(),
+        ] {
+            assert_eq!(sample.source_interval(), Some((time(0.7), time(0.8))));
+            assert_eq!(sample.animated(&translation), Vec3::splat(5.));
+            assert_eq!(sample.animated(&opacity), 1.);
+            let end = sample.at_times(time(0.1), time(0.));
+            assert_eq!(end.animated(&translation), Vec3::splat(10.));
+            assert_eq!(end.animated(&opacity), 0.);
+        }
+    };
+    check(&model);
+    let output = io::mdlx::export::<mdlx::V800>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    assert_eq!(*output.event_objects().next().unwrap().frames(), [800]);
+    let bytes = output.encode_mdx().unwrap();
+    check(
+        &io::mdlx::decode_mdx(&bytes, &ImportOptions::default())
+            .unwrap()
+            .value,
+    );
+}

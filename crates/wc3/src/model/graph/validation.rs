@@ -4,7 +4,7 @@ use crate::model::profiles::{FeaturePayload, Profile};
 use crate::model::ValueSlot;
 use crate::model::{
     AppearanceSchema, BindingSchema as _, Error, GeometrySchema, Link, Model, SharedClock,
-    SystemPayload, Time, ValidateLinks, VertexInfluences,
+    SystemPayload, ValidateLinks, VertexInfluences,
 };
 use std::collections::{BTreeSet, HashSet};
 impl<P: Profile> Model<'_, P> {
@@ -96,7 +96,8 @@ impl<P: Profile> Model<'_, P> {
             material.validate().map_err(|error| error.with_owner(id))?;
         }
         for (id, clip) in self.clips.iter() {
-            Time::seconds(clip.source_start.as_seconds() + clip.duration.as_seconds())
+            clip.source_start
+                .checked_add(clip.duration)
                 .map_err(|error| error.with_owner(id))?;
             if clip.duration.as_seconds() < 0. {
                 return Err(Error::at(

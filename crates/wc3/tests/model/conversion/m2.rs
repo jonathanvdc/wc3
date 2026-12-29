@@ -1776,8 +1776,8 @@ fn offset_animation_interval_exports_as_native_local_keys() {
     let clip = builder
         .add_clip(
             sm::Clip::named("offset")
-                .with_source_start(time(10.))
-                .with_duration(time(1.)),
+                .with_source_start(time(0.7))
+                .with_duration(time(0.1)),
         )
         .unwrap();
     builder
@@ -1787,7 +1787,7 @@ fn offset_animation_interval_exports_as_native_local_keys() {
                 target: property,
                 clock: TimeSource::Animation,
                 curve: sm::Curve::linear(
-                    [time(9.), time(10.), time(11.), time(12.)],
+                    [time(0.699), time(0.7), time(0.8), time(0.801)],
                     ([[900.; 3], [2.; 3], [4.; 3], [1200.; 3]])
                         .into_iter()
                         .map(Vec3::from_array)
@@ -1810,7 +1810,7 @@ fn offset_animation_interval_exports_as_native_local_keys() {
     let sample = imported
         .animation_sample(sm::AnimationSample {
             clip: Some(clip),
-            clip_time: time(0.5),
+            clip_time: time(0.05),
             ..Default::default()
         })
         .unwrap();
@@ -1825,7 +1825,7 @@ fn offset_animation_interval_exports_as_native_local_keys() {
     else {
         panic!("missing translation")
     };
-    assert_eq!(track.curve.times().to_vec(), [time(0.), time(1.)]);
+    assert_eq!(track.curve.times().to_vec(), [time(0.), time(0.1)]);
 }
 
 #[test]

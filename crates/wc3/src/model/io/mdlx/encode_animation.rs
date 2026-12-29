@@ -60,7 +60,7 @@ impl Timeline {
         let mut pending = Vec::new();
         for (id, clip) in model.clips() {
             let start = clip.source_start;
-            let end = Time::seconds(start.as_seconds() + clip.duration().as_seconds())?;
+            let end = start.checked_add(clip.duration())?;
             let range = [
                 unsigned_frame(start.as_seconds(), context, &path)?,
                 unsigned_frame(end.as_seconds(), context, &path)?,
