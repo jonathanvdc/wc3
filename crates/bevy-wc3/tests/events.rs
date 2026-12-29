@@ -19,8 +19,7 @@ fn receive(mut events: MessageReader<ModelEvent>, mut received: ResMut<Received>
     received.0.extend(events.read().cloned());
 }
 
-#[test]
-fn plugin_dispatches_public_messages_to_ordered_application_consumers() {
+fn event_app(mdl: &str) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -35,13 +34,10 @@ fn plugin_dispatches_public_messages_to_ordered_application_consumers() {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     app.init_resource::<Received>();
     app.add_systems(PostUpdate, receive.after(Wc3Systems::DispatchEvents));
-    let source = io::mdlx::decode_mdl(
-        include_str!("fixtures/events.mdl"),
-        &ImportOptions::default(),
-    )
-    .unwrap()
-    .value
-    .widen::<Universal>();
+    let source = io::mdlx::decode_mdl(mdl, &ImportOptions::default())
+        .unwrap()
+        .value
+        .widen::<Universal>();
     let mut meshes = Assets::<Mesh>::default();
     let mut bindposes = Assets::<SkinnedMeshInverseBindposes>::default();
     let mut materials = Assets::<ModelMaterial>::default();
@@ -60,6 +56,12 @@ fn plugin_dispatches_public_messages_to_ordered_application_consumers() {
         .get_mut::<Playback>(root)
         .unwrap()
         .play_immediately(prepared.clips()[0].0);
+    (app, root)
+}
+
+#[test]
+fn plugin_dispatches_public_messages_to_ordered_application_consumers() {
+    let (mut app, root) = event_app(include_str!("fixtures/events.mdl"));
     app.update();
     assert_eq!(app.world().resource::<Received>().0.len(), 1);
     assert_eq!(app.world().resource::<Received>().0[0].root, root);
@@ -90,4 +92,22 @@ fn plugin_dispatches_public_messages_to_ordered_application_consumers() {
     );
     assert!(received.iter().all(|event| event.occurrence_time == 0.25));
     assert!((app.world().get::<Playback>(root).unwrap().clip_time - 0.3).abs() < 1e-12);
+}
+
+#[test]
+fn nonzero_clip_dispatches_final_millisecond_once_at_its_authored_pose() {
+    let (mut app, root) = event_app(include_str!("fixtures/offset_event.mdl"));
+    app.update();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        100,
+    )));
+    app.update();
+    let received = &app.world().resource::<Received>().0;
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].root, root);
+    assert_eq!(received[0].key_time, 0.8);
+    assert_eq!(received[0].occurrence_time, 0.1);
+    assert!((received[0].transform.translation().length() - 10.).abs() < 1e-5);
+    app.update();
+    assert_eq!(app.world().resource::<Received>().0.len(), 1);
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use wc3::model::{
     AnimationSample, ClipId, ClockId, EventOccurrence as SemanticEventOccurrence,
     EventSource as SemanticEventSource, EventSourceId, EventSourceSchema, Model, NodeId,
-    TimeSource,
+    Time as ModelTime, TimeSource,
 };
 
 /// Authored event semantics; applications interpret identities and commands.
@@ -79,7 +79,8 @@ pub(super) struct EventDefinition {
 struct ClipPolicy {
     duration: f64,
     looping: bool,
-    origin: f64,
+    origin: ModelTime,
+    end: f64,
 }
 #[derive(Clone, Default)]
 struct ProgramEvents {
@@ -197,13 +198,17 @@ impl RuntimeEvents {
                 .clips()
                 .iter()
                 .map(|(id, value)| {
-                    let origin = value.source_start.as_seconds();
+                    let origin = value.source_start;
                     (
                         id,
                         ClipPolicy {
                             duration: value.duration().as_seconds(),
                             looping: value.is_looping(),
                             origin,
+                            end: origin
+                                .checked_add(value.duration())
+                                .expect("validated clip interval")
+                                .as_seconds(),
                         },
                     )
                 })
@@ -318,6 +323,24 @@ impl Ord for EventStream {
         self.occurrence.cmp(&other.occurrence)
     }
 }
+// Return -1 before the first occurrence. Division can round to the wrong
+// side of an integer, so check the boundary against the same expression
+// used to emit occurrences. Both sides of adjacent traversals must agree.
+fn last_cycle(key: f64, period: f64, boundary: f64, inclusive: bool) -> f64 {
+    let reached = |cycle| {
+        let time = key + cycle * period;
+        time < boundary || (inclusive && time == boundary)
+    };
+    let cycle = ((boundary - key) / period).floor().max(0.);
+    if !reached(cycle) {
+        cycle - 1.
+    } else if reached(cycle + 1.) {
+        cycle + 1.
+    } else {
+        cycle
+    }
+}
+
 impl EventStream {
     fn advance(&mut self, previous: EventClocks, current: EventClocks) -> bool {
         if self.occurrence.cycle >= self.last {
@@ -413,12 +436,11 @@ impl EventState {
                 let (from, to, minimum, maximum) = match clock {
                     TimeSource::Animation => {
                         if let Some(policy) = policy {
-                            let origin = policy.origin;
                             (
                                 previous.clip,
                                 current.clip,
-                                origin,
-                                origin + policy.duration,
+                                policy.origin.as_seconds(),
+                                policy.end,
                             )
                         } else {
                             (previous.clip, current.clip, previous.clip, current.clip)
@@ -447,16 +469,15 @@ impl EventState {
                     let (from, to, key, period) = match definition.clock {
                         TimeSource::Animation => {
                             if let Some(policy) = policy {
-                                let origin = policy.origin;
-                                if definition.time < origin
-                                    || definition.time > origin + policy.duration
-                                {
-                                    continue;
-                                }
+                                // The index already restricts keys to the inclusive source interval.
+                                let local = ModelTime::seconds(definition.time)
+                                    .expect("validated event time")
+                                    .checked_sub(policy.origin)
+                                    .expect("event inside validated interval");
                                 (
                                     previous.clip,
                                     current.clip,
-                                    definition.time - origin,
+                                    local.as_seconds(),
                                     (policy.looping && policy.duration > 0.)
                                         .then_some(policy.duration),
                                 )
@@ -483,13 +504,8 @@ impl EventState {
                         continue;
                     }
                     let (first, last) = if let Some(period) = period {
-                        let first = ((from - key) / period).ceil().max(0.);
-                        let first = if !include && key + first * period <= from {
-                            first + 1.
-                        } else {
-                            first
-                        };
-                        (first, ((to - key) / period).floor())
+                        let first = last_cycle(key, period, from, !include) + 1.;
+                        (first, last_cycle(key, period, to, true))
                     } else if key <= to && (key > from || (include && key == from)) {
                         (0., 0.)
                     } else {

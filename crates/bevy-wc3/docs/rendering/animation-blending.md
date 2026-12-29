@@ -7,7 +7,9 @@ transition.
 
 Clips reference reusable semantic animations and map local seconds into a source
 interval beginning at `source_start`. Sampling stays within that inclusive interval,
-so unrelated sequence keys cannot affect interpolation. MDLX clips select authored
+so unrelated sequence keys cannot affect interpolation. An event on the final
+millisecond of a non-looping clip fires when playback reaches that endpoint,
+including when the clip starts at a nonzero frame. MDLX clips select authored
 intervals in one ordinary animation; M2 clips select separate animations at zero.
 Without a clip, model-level tracks use `clip_time` without interval bounds.
 Model-level selections sample first, then clip selections; later applicable tracks

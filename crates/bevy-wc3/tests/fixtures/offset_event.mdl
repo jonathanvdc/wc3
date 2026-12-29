@@ -1,0 +1,19 @@
+Version { FormatVersion 1800, }
+Model "Offset event" {
+    MinimumExtent { -10, -10, -10 },
+    MaximumExtent { 10, 10, 10 },
+    BoundsRadius 20,
+}
+Sequences 1 {
+    Anim "Strike" { Interval { 700, 800 }, NonLooping, }
+}
+EventObject "Impact" {
+    ObjectId 0,
+    Translation 2 {
+        Linear,
+        700: { 0, 0, 0 },
+        800: { 10, 0, 0 },
+    }
+    EventTrack 2 { 800, 801, }
+}
+PivotPoints 1 { { 0, 0, 0 }, }

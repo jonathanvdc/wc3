@@ -234,7 +234,8 @@ fn timeline_keys_follow_selected_clip_interval_and_alias_identity() {
             ClipPolicy {
                 duration: 1.,
                 looping: true,
-                origin: 10.,
+                origin: Time::seconds(10.).unwrap(),
+                end: 11.,
             },
         )]),
         ..SlotConstruct::construct(&mut slot_values)
@@ -316,7 +317,8 @@ fn inactive_programs_and_unchanged_or_paused_updates_do_not_scan_event_definitio
             ClipPolicy {
                 duration: 1.,
                 looping: true,
-                origin: 0.,
+                origin: Time::seconds(0.).unwrap(),
+                end: 1.,
             },
         );
         let mut event = definition(TimeSource::Animation, 0.5);
@@ -377,7 +379,8 @@ fn interval_clip_index_limits_global_timeline_scans_to_its_authored_window() {
             ClipPolicy {
                 duration: 1.,
                 looping: true,
-                origin: 5000.,
+                origin: Time::seconds(5000.).unwrap(),
+                end: 5001.,
             },
         )]),
         ..SlotConstruct::construct(&mut slot_values)
@@ -432,4 +435,49 @@ fn source_id() -> EventSourceId {
             name: "event".into(),
         },
     ))
+}
+
+#[test]
+fn repeating_event_at_traversal_boundary_is_neither_lost_nor_repeated() {
+    let mut builder = ModelBuilder::new(ModelMetadata::Mdlx(Default::default()));
+    let clip = builder.add_clip(Clip::named("loop")).unwrap();
+    let events = RuntimeEvents {
+        definitions: vec![definition(TimeSource::Animation, 0.185)],
+        clips: HashMap::from([(
+            clip,
+            ClipPolicy {
+                duration: 0.1,
+                looping: true,
+                origin: Time::seconds(0.1).unwrap(),
+                end: 0.2,
+            },
+        )]),
+        ..Default::default()
+    }
+    .indexed();
+    let selection = AnimationSample {
+        clip: Some(clip),
+        ..Default::default()
+    };
+    let mut state = EventState::default();
+    let boundary = 0.185_f64;
+    for (to, expected) in [
+        (boundary.next_down(), Some(0.085)),
+        (boundary, Some(boundary)),
+        (boundary.next_up(), None),
+    ] {
+        state.collect(
+            &events,
+            selection,
+            clocks(to),
+            EventTraversal::default(),
+            false,
+            32,
+        );
+        assert_eq!(state.occurrences.len(), usize::from(expected.is_some()));
+        assert_eq!(
+            state.occurrences.first().map(|event| event.occurrence_time),
+            expected
+        );
+    }
 }
