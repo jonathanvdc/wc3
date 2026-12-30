@@ -228,7 +228,9 @@ pub(super) fn write<'a, 'data, T: Dialect>(
                         .unsupported_source(Location::new().field("mesh").field("skin"), error)?;
                 }
                 geoset
-                    .set_matrix_groups(vec![vec![nodes[&instance.node]]])
+                    .set_matrix_groups(vec![vec![
+                        nodes[&mesh.properties.skin_fallback.unwrap_or(instance.node)],
+                    ]])
                     .map_err(|error| {
                         Error::from_source(Location::new().field("mesh").field("skin"), error)
                     })?;

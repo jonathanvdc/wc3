@@ -987,3 +987,204 @@ fn millisecond_clip_end_survives_sampling_and_independent_export() {
             .value,
     );
 }
+
+#[test]
+fn geometry_anchors_do_not_accumulate_across_classic_round_trips() {
+    use mdlx::animation::GeosetAnimation;
+    let mut native = source();
+    native.set_geoset_animations([GeosetAnimation::new(0), GeosetAnimation::new(u32::MAX)]);
+    let mut bytes = native.encode_mdx().unwrap();
+    for _ in 0..3 {
+        let model = io::mdlx::decode_mdx(&bytes, &ImportOptions::default())
+            .unwrap()
+            .value;
+        let out = io::mdlx::export::<mdlx::V800>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(out.helpers().count(), 0);
+        assert_eq!(out.pivot_points(), native.pivot_points());
+        assert_eq!(out.geoset_animations().count(), 2);
+        assert_eq!(
+            out.geosets().next().unwrap().matrix_indices().get(0),
+            Some(0)
+        );
+        bytes = out.encode_mdx().unwrap();
+    }
+}
+
+fn weighted_quad() -> mdlx::Document<'static, mdlx::V1100> {
+    use mdlx::{
+        geometry::{BindPoseMatrix, SkinWeights},
+        scene::Node,
+        V1100,
+    };
+    use zerovec::ZeroVec;
+    let text = include_str!("../../fixtures/mdl/quad_model.mdl")
+        .replace("FormatVersion 800", "FormatVersion 1100");
+    let mut native = mdlx::Document::<V1100>::decode_mdl(&text).unwrap();
+    native.set_helpers([Node::new("Geometry", 1).unwrap()]);
+    native.set_pivot_points(&[[1.; 3], [2.; 3]]);
+    native.set_bind_poses([BindPoseMatrix([3.; 12]), BindPoseMatrix([4.; 12])]);
+    let weights = ZeroVec::alloc_from_slice(
+        &[SkinWeights {
+            bone_indices: [0u8; 4],
+            weights: [255, 0, 0, 0],
+        }; 4],
+    );
+    let mesh = native.geosets_mut().next().unwrap();
+    mesh.set_matrix_groups(vec![vec![1]]).unwrap();
+    mesh.set_skin_weights(Some(weights)).unwrap();
+    native
+}
+
+#[test]
+fn weighted_geometry_keeps_authored_helper_and_matrix_fallback() {
+    use mdlx::V1100;
+    let native = weighted_quad();
+    let mut bytes = native.encode_mdx().unwrap();
+    for _ in 0..3 {
+        let model = io::mdlx::decode_mdx(&bytes, &ImportOptions::default())
+            .unwrap()
+            .value;
+        let model = model.widen::<Universal>().try_narrow::<Mdlx>().unwrap();
+        let out = io::mdlx::export::<V1100>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(out.nodes().len(), 2);
+        let helper = out.helpers().next().unwrap();
+        assert_eq!(helper.name.text(), "Geometry");
+        let bone = &out.bones().next().unwrap().node;
+        assert_eq!(out.pivot_points().len(), 2);
+        assert_eq!(out.pivot_points()[helper.object_id as usize], [2.; 3]);
+        assert_eq!(out.pivot_points()[bone.object_id as usize], [1.; 3]);
+        for (node, pose) in out.nodes().iter().zip(out.bind_poses()) {
+            assert_eq!(
+                pose.0,
+                if node.object_id == helper.object_id {
+                    [4.; 12]
+                } else {
+                    [3.; 12]
+                }
+            );
+        }
+        assert_eq!(out.bind_poses().count(), 2);
+        let mesh = out.geosets().next().unwrap();
+        assert_eq!(mesh.matrix_indices().get(0), Some(helper.object_id));
+        assert_eq!(
+            mesh.try_skin_weights()
+                .unwrap()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .bone_indices[0] as u32,
+            bone.object_id
+        );
+        bytes = out.encode_mdx().unwrap();
+    }
+}
+
+#[test]
+fn edited_geometry_anchor_remains_a_native_helper() {
+    let mut native = source();
+    native.set_helpers([mdlx::scene::Node::new("Geometry", 1).unwrap()]);
+    native.set_pivot_points(&[[0.; 3]; 2]);
+    let mut model = io::mdlx::import_owned(&native, &ImportOptions::default())
+        .unwrap()
+        .value;
+    let id = model.instances().values().next().unwrap().node;
+    model
+        .edit(|builder| {
+            let mut node = builder.model().node(id).unwrap().clone();
+            node.name = "GeometryAnimation".into();
+            builder.set_node(id, node)
+        })
+        .unwrap();
+    let out = io::mdlx::export::<mdlx::V800>(&model, &ExportOptions::default())
+        .unwrap()
+        .value;
+    let names: Vec<_> = out.helpers().map(|node| node.name.text()).collect();
+    assert_eq!(names, ["Geometry", "GeometryAnimation"]);
+}
+
+fn weighted_quad_with_camera() -> mdlx::Document<'static, mdlx::V1100> {
+    use mdlx::scene::Camera;
+    let mut native = weighted_quad();
+    let mut camera = Camera::new("View").unwrap();
+    camera.field_of_view = 0.76;
+    camera.near_clip = 10.;
+    camera.far_clip = 1000.;
+    native.set_cameras([camera]);
+    native
+}
+
+#[test]
+fn camera_and_geometry_anchors_leave_no_trailing_pivot_slots() {
+    use mdlx::{geometry::BindPoseMatrix, V1100};
+    let mut native = weighted_quad_with_camera();
+    native.set_bind_poses([
+        BindPoseMatrix([3.; 12]),
+        BindPoseMatrix([4.; 12]),
+        BindPoseMatrix([5.; 12]),
+    ]);
+    let mut bytes = native.encode_mdx().unwrap();
+    for _ in 0..2 {
+        let model = io::mdlx::decode_mdx(&bytes, &ImportOptions::default())
+            .unwrap()
+            .value;
+        let out = io::mdlx::export::<V1100>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(out.nodes().len(), 2);
+        assert_eq!(out.pivot_points().len(), 2);
+        assert_eq!(out.bind_poses().count(), 3);
+        assert_eq!(out.bind_poses().last(), Some(&BindPoseMatrix([5.; 12])));
+        assert_eq!(out.cameras().count(), 1);
+        bytes = out.encode_mdx().unwrap();
+    }
+}
+
+#[test]
+fn matrix_fallback_requires_a_native_node_even_for_camera_anchors() {
+    use mdlx::V1100;
+    let native = weighted_quad_with_camera();
+    for use_camera in [false, true] {
+        let mut model = io::mdlx::import_owned(&native, &ImportOptions::default())
+            .unwrap()
+            .value;
+        let (mesh_id, mesh) = model.meshes().iter().next().unwrap();
+        let mut mesh = mesh.clone();
+        mesh.properties.skin_fallback = use_camera.then(|| {
+            model
+                .features()
+                .values()
+                .find(|f| matches!(f.payload, profile::Node::Camera(_)))
+                .unwrap()
+                .node
+        });
+        model
+            .edit(|builder| builder.set_mesh(mesh_id, mesh))
+            .unwrap();
+        let out = io::mdlx::export::<V1100>(&model, &ExportOptions::default())
+            .unwrap()
+            .value;
+        let id = out
+            .geosets()
+            .next()
+            .unwrap()
+            .matrix_indices()
+            .get(0)
+            .unwrap();
+        let fallback = out.helpers().find(|node| node.object_id == id).unwrap();
+        assert_eq!(
+            fallback.name.text(),
+            if use_camera { "View" } else { "Geometry" }
+        );
+        let restored = io::mdlx::import_owned(&out, &ImportOptions::default())
+            .unwrap()
+            .value;
+        let repeated = io::mdlx::export::<V1100>(&restored, &ExportOptions::default())
+            .unwrap()
+            .value;
+        assert_eq!(repeated.nodes().len(), out.nodes().len());
+    }
+}

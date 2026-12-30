@@ -6,7 +6,7 @@ use crate::model::error::Location;
 use crate::model::formats::mdlx::geometry::SkinWeight;
 use crate::model::formats::mdlx::{self as native, Dialect, FormatVersion};
 use crate::model::io::{materialize, owned};
-use crate::model::profiles::mdlx::{self as profile, Bone};
+use crate::model::profiles::mdlx::{self as profile, Bone, GeometryAnchor};
 use crate::model::profiles::Mdlx;
 use crate::model::ValueGroups;
 use crate::model::{
@@ -186,7 +186,9 @@ pub(super) fn read<'source, 'a, D: Dialect, S: Storage<'source, 'a>>(
         let mesh_id = builder.add_mesh(value)?;
         meshes.push(mesh_id);
         let skin = builder.add_skin(Skin::identity(nodes.to_vec()))?;
-        let placement = builder.add_named_node("Geometry")?;
+        let mut anchor = builder.new_node(GeometryAnchor::Placement.name());
+        anchor.properties.geometry_anchor = Some(GeometryAnchor::Placement);
+        let placement = builder.add_node(anchor)?;
         placements.push(placement);
         let material = *materials.get(mesh.material_id as usize).ok_or_else(|| {
             Error::requirement(
@@ -213,6 +215,17 @@ pub(super) fn read<'source, 'a, D: Dialect, S: Storage<'source, 'a>>(
         profile.geometry.push((
             mesh_id,
             profile::MeshProperties {
+                skin_fallback: if matches!(mesh.try_skin_weights(), Ok(Some(_)))
+                    && mesh.matrix_group_sizes().iter().eq([1])
+                    && mesh.matrix_indices().len() == 1
+                    && mesh.vertex_groups().iter().all(|group| group == 0)
+                {
+                    mesh.matrix_indices()
+                        .get(0)
+                        .and_then(|id| identities.get(&id).copied())
+                } else {
+                    None
+                },
                 glider: false,
                 unselectable: mesh.unselectable(),
                 sequence_bounds: mesh
@@ -247,7 +260,9 @@ pub(super) fn read<'source, 'a, D: Dialect, S: Storage<'source, 'a>>(
             let placement = if mesh.is_some() {
                 placements[source.geoset_id as usize]
             } else {
-                decoder.builder.add_named_node("GeometryAnimation")?
+                let mut anchor = decoder.builder.new_node(GeometryAnchor::Animation.name());
+                anchor.properties.geometry_anchor = Some(GeometryAnchor::Animation);
+                decoder.builder.add_node(anchor)?
             };
             let feature = decoder.builder.reserve_feature(placement);
 

@@ -107,6 +107,13 @@ the Reforged all-bits-set value to shared geometry. Reforged export writes share
 geometry using that sentinel; an explicit numbered level `u32::MAX` cannot be
 represented without losing the distinction.
 
+MDLX import creates identity nodes to host geosets and unbound geometry
+animations. Export omits these synthetic anchors when the hierarchy and
+matrix groups do not need them. Authored helpers stay intact even if they
+share an anchor's name. For weighted geometry with a single fallback matrix,
+`MeshProperties::skin_fallback` retains the original node reference. Other
+weighted layouts use the instance node as their matrix fallback.
+
 `Mesh::add_primary_subset` creates a primitive range in primary topology.
 `Mesh::add_connectivity` adds a profile-supported alternative and returns its
 mesh-scoped identity. `Mesh::add_subset` accepts an explicit selection and its

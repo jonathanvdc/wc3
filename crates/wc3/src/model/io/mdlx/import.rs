@@ -278,6 +278,7 @@ where
     }
     for (id, source_node) in ids.into_iter().zip(source_nodes.iter()) {
         let controls = profile::NodeProperties {
+            geometry_anchor: None,
             billboard_flags: BillboardFlags {
                 enabled: source_node.flags.billboarded(),
                 x: source_node.flags.billboard_lock_x(),

@@ -1,7 +1,9 @@
 //! Layered-model ownership, sequence bounds, and hierarchy controls.
 use crate::model::common::IntoOwned;
 use crate::model::properties::BillboardFlags;
-use crate::model::{Bounds, ClipId, EffectResourceId, FeatureId, Link, MeshId, ValidateLinks};
+use crate::model::{
+    Bounds, ClipId, EffectResourceId, FeatureId, Link, MeshId, NodeId, ValidateLinks,
+};
 use std::borrow::Cow;
 
 /// Authored Warcraft III extent, including an explicitly empty occupied volume.
@@ -43,6 +45,8 @@ pub struct SequenceProperties {
 /// Mesh-level Warcraft III controls.
 #[derive(Clone, Debug, Default, PartialEq, IntoOwned)]
 pub struct MeshProperties {
+    /// Native single-matrix fallback for weighted skinning.
+    pub skin_fallback: Option<NodeId>,
     /// Include this mesh in glider behavior.
     pub glider: bool,
     /// Disable picking for this mesh.
@@ -60,9 +64,29 @@ pub struct Bone {
     /// Individual geometry-animation feature controlling this bone.
     pub animation: Option<FeatureId>,
 }
+/// Origin of a semantic node with no corresponding native hierarchy record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometryAnchor {
+    /// A geoset placement.
+    Placement,
+    /// A geoset animation without a target mesh.
+    Animation,
+}
+
+impl GeometryAnchor {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Placement => "Geometry",
+            Self::Animation => "GeometryAnimation",
+        }
+    }
+}
+
 /// Warcraft III authoring controls attached directly to one hierarchy node.
 #[derive(Clone, Debug, Default, PartialEq, IntoOwned)]
 pub struct NodeProperties {
+    /// Synthesized to host a geoset or geometry animation without a native hierarchy record.
+    pub geometry_anchor: Option<GeometryAnchor>,
     /// Original native billboard declarations. Export retains them only when their
     /// effective behavior agrees with the node's current semantic billboard.
     pub billboard_flags: BillboardFlags,

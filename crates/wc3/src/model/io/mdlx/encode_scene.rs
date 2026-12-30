@@ -8,11 +8,12 @@ use crate::model::profiles::mdlx as profile;
 use crate::model::profiles::Mdlx;
 use crate::model::{
     Axis, Billboard, FeatureId, Inheritance, MaterialId, MeshId, Model, NodeId, Quat, Texture,
+    TransformSemantics, ValueSlot,
 };
 use crate::model::{MdlxImageResource, MdlxParticle1Resource, PathResource};
 use glam::Vec3;
 use native::scene::Node;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(super) fn write<'a, T: Dialect>(
     target: &mut native::Document<'a, T>,
@@ -26,6 +27,7 @@ pub(super) fn write<'a, T: Dialect>(
     let mut helpers = Vec::new();
     let mut bones = Vec::new();
     let mut claimed = BTreeSet::new();
+    let mut omitted = BTreeSet::new();
     let mut particles = Vec::new();
     let mut particles2 = Vec::new();
     let mut ribbons = Vec::new();
@@ -43,6 +45,22 @@ pub(super) fn write<'a, T: Dialect>(
         .iter()
         .filter_map(|(id, node)| node.properties.bone.is_some().then_some(id))
         .collect();
+    // Rigid and weighted geosets can still require a placement as their matrix fallback.
+    let matrices: BTreeSet<_> = target
+        .geosets()
+        .flat_map(|mesh| mesh.matrix_indices().iter())
+        .collect();
+    // An imported skin can reference the entire hierarchy. Index those links once.
+    let mut required: HashSet<_> = model.nodes().values().filter_map(|n| n.parent).collect();
+    required.extend(
+        model
+            .skins()
+            .values()
+            .flat_map(|s| s.joints.iter().copied()),
+    );
+    required.extend(model.event_sources().values().map(|s| s.node));
+    let animated: HashSet<_> = model.tracks().map(|track| track.target()).collect();
+    let mut other_features = HashSet::new();
     for (feature_id, feature) in model.features() {
         let source = &feature.payload;
         if let profile::Node::GeometryAnimation(source) = source {
@@ -80,6 +98,7 @@ pub(super) fn write<'a, T: Dialect>(
             animation_ids.insert(feature_id, indices);
             continue;
         }
+        other_features.insert(feature.node);
         if let profile::Node::Camera(source) = source {
             cameras.push(super::encode_lights::camera::<T::Version>(
                 source,
@@ -87,7 +106,11 @@ pub(super) fn write<'a, T: Dialect>(
                 &nodes,
                 encoder,
             )?);
-            if camera_anchor_only(model, feature.node) {
+            if !matrices.contains(&nodes[&feature.node].object_id)
+                && !required.contains(&feature.node)
+                && camera_anchor_only(model, feature.node, &animated)
+            {
+                omitted.insert(nodes[&feature.node].object_id);
                 claimed.insert(feature.node);
             }
             continue;
@@ -451,6 +474,14 @@ pub(super) fn write<'a, T: Dialect>(
         )?);
     }
     for (id, mut node) in nodes {
+        if !matrices.contains(&node.object_id)
+            && !required.contains(&id)
+            && !other_features.contains(&id)
+            && geometry_anchor_only(model, id, &animated)
+        {
+            omitted.insert(node.object_id);
+            continue;
+        }
         if claimed.contains(&id) {
             continue;
         }
@@ -507,6 +538,14 @@ pub(super) fn write<'a, T: Dialect>(
             helpers.push(node);
         }
     }
+    // Pivot slots are addressed by object ID. Only remove trailing synthetic slots.
+    if !omitted.is_empty() {
+        let mut pivots = target.pivot_points();
+        while !pivots.is_empty() && omitted.contains(&((pivots.len() - 1) as u32)) {
+            pivots.pop();
+        }
+        target.set_pivot_points(&pivots);
+    }
     target.set_helpers(helpers);
     target.set_bones(bones);
     target.set_particle_emitters(particles);
@@ -554,15 +593,41 @@ fn particle_path<'a>(
     }
 }
 
+fn geometry_anchor_only(
+    model: &Model<'_, Mdlx>,
+    id: NodeId,
+    animated: &HashSet<ValueSlot>,
+) -> bool {
+    let node = model.node(id).expect("validated geometry anchor");
+    node.properties
+        .geometry_anchor
+        .is_some_and(|anchor| node.name == anchor.name())
+        && node.properties.bind_pose.is_none()
+        && node.transform_semantics == TransformSemantics::Affine
+        && node.transform.defaults(model.values()).translation == Vec3::ZERO
+        && identity_anchor(model, id, animated)
+}
+
 /// Camera positions live in the camera record. An otherwise unreferenced camera
 /// anchor needs no helper record; retaining one would create an extra hierarchy
 /// node on every semantic round trip. Preserve anchors with any other purpose.
-fn camera_anchor_only(model: &Model<'_, Mdlx>, id: NodeId) -> bool {
-    let node = model.node(id).expect("validated camera anchor");
+fn camera_anchor_only(model: &Model<'_, Mdlx>, id: NodeId, animated: &HashSet<ValueSlot>) -> bool {
+    identity_anchor(model, id, animated)
+        && !model
+            .instances()
+            .values()
+            .any(|instance| instance.node == id)
+        && model
+            .node_features(id)
+            .all(|(_, feature)| matches!(feature, profile::Node::Camera(_)))
+}
+
+fn identity_anchor(model: &Model<'_, Mdlx>, id: NodeId, animated: &HashSet<ValueSlot>) -> bool {
+    let node = model.node(id).expect("validated anchor");
     let rest = node.transform.defaults(model.values());
     node.parent.is_none()
         && model.values()[node.visible]
-        && !model.is_animated(node.visible)
+        && !animated.contains(&node.visible.slot())
         && node.inheritance == Inheritance::default()
         && node.billboard == Billboard::None
         && !node.camera_anchored
@@ -571,17 +636,7 @@ fn camera_anchor_only(model: &Model<'_, Mdlx>, id: NodeId) -> bool {
         && rest.rotation == Quat::IDENTITY
         && rest.scale == Vec3::from_array([1.; 3])
         && rest.pivot == Vec3::from_array([0.; 3])
-        && !model.is_animated(node.transform.translation)
-        && !model.is_animated(node.transform.rotation)
-        && !model.is_animated(node.transform.scale)
-        && !model.nodes().values().any(|other| other.parent == Some(id))
-        && !model.skins().values().any(|skin| skin.joints.contains(&id))
-        && !model
-            .instances()
-            .values()
-            .any(|instance| instance.node == id)
-        && !model.event_sources().values().any(|event| event.node == id)
-        && model
-            .node_features(id)
-            .all(|(_, feature)| matches!(feature, profile::Node::Camera(_)))
+        && !animated.contains(&node.transform.translation.slot())
+        && !animated.contains(&node.transform.rotation.slot())
+        && !animated.contains(&node.transform.scale.slot())
 }

@@ -82,6 +82,7 @@ impl ValidateLinks for super::NodeProperties {
 
 impl ValidateLinks for super::MeshProperties {
     fn visit_links(&self, visitor: &mut dyn FnMut(Link)) {
+        self.skin_fallback.visit_links(visitor);
         for (clip, extent) in &self.sequence_bounds {
             clip.visit_links(visitor);
             extent.visit_links(visitor);
